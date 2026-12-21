@@ -1,4 +1,5 @@
 # Note that gnucash/gnome-utils CANNOT depend on gnucash/gnome!
+# Modified 2026-12-21 for gnucash-shunk-ext: cloud saving.
 
 add_subdirectory(test)
 
@@ -64,6 +65,7 @@ set (gnome_utils_SOURCES
   gnc-dense-cal-store.c
   gnc-embedded-window.c
   gnc-file.c
+  gnc-file-cloud.cpp
   gnc-frequency.c
   gnc-recurrence.c
   gnc-general-select.c
@@ -112,6 +114,7 @@ set(gnome_utils_noinst_HEADERS
   dialog-tax-table.h
   dialog-options.hpp
   gnc-autosave.h
+  gnc-file-cloud.h
   gnc-gobject-utils.h
   gnc-gtk-utils.h
   gnc-option-gtk-ui.hpp
@@ -204,6 +207,7 @@ add_library (gnc-gnome-utils
 
 target_link_libraries(gnc-gnome-utils
     gnc-app-utils
+    gnc-cloud
     gnc-engine
     gnc-expressions
     gnc-locale-tax

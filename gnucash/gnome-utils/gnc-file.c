@@ -3,6 +3,7 @@
  *                                                                  *
  * Copyright (C) 1997 Robin D. Clark                                *
  * Copyright (C) 1998, 1999, 2000 Linas Vepstas                     *
+ * Modified 2026-12-21 for gnucash-shunk-ext: cloud saving.     *
  *                                                                  *
  * This program is free software; you can redistribute it and/or    *
  * modify it under the terms of the GNU General Public License as   *
@@ -34,6 +35,7 @@
 #include "gnc-engine.h"
 #include "Account.h"
 #include "gnc-file.h"
+#include "gnc-file-cloud.h"
 #include "gnc-features.h"
 #include "gnc-filepath-utils.h"
 #include "gnc-string-utils.h"
@@ -718,11 +720,11 @@ gnc_file_query_save (GtkWindow *parent, gboolean can_cancel)
             /* Fall through */
 
         case GTK_RESPONSE_OK:
-            return TRUE;
+            return gnc_file_cloud_query_upload (parent, can_cancel);
         }
     }
 
-    return TRUE;
+    return gnc_file_cloud_query_upload (parent, can_cancel);
 }
 
 
@@ -875,6 +877,10 @@ RESTART:
         gnc_clear_current_session();
     }
 
+    /* A file that isn't on this computer yet may be in the cloud. */
+    if (gnc_uri_is_file_scheme (scheme) && !g_file_test (path, G_FILE_TEST_EXISTS))
+        gnc_file_cloud_fetch_newer (parent, path, is_readonly);
+
     /* load the accounts from the users datafile */
     /* but first, check to make sure we've got a session going. */
     new_session = qof_session_new (qof_book_new());
@@ -1024,6 +1030,11 @@ RESTART:
     {
         uh_oh = show_session_error (parent, io_err, newfile, GNC_FILE_DIALOG_OPEN);
     }
+
+    /* The file is ours now, so it's safe to replace it if the cloud has a newer version. */
+    if (!uh_oh && gnc_uri_is_file_scheme (scheme) &&
+        !gnc_file_cloud_fetch_newer (parent, path, is_readonly))
+        uh_oh = TRUE;
 
     if (!uh_oh)
     {
@@ -1625,6 +1636,13 @@ gnc_file_do_save_as (GtkWindow *parent, const char* filename)
         return;
     }
 
+    /* This leaves the old file, so the same question applies as when closing it. */
+    if (!gnc_file_cloud_query_upload (parent, TRUE))
+    {
+        g_free (newfile);
+        return;
+    }
+
     /* Make sure all of the data from the old file is loaded */
     qof_event_suspend ();
     gnc_suspend_gui_refresh ();
@@ -1788,6 +1806,8 @@ gnc_file_revert (GtkWindow *parent)
         return;
 
     qof_book_mark_session_saved (qof_session_get_book (session));
+    /* The same file is opened again, so there is nothing to ask about its cloud copy. */
+    gnc_file_cloud_forget ();
     gnc_file_open_file (parent, fileurl, qof_book_is_readonly(gnc_get_current_book()));}
 
 void

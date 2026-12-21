@@ -1,0 +1,484 @@
+/********************************************************************\
+ * gtest-gnc-file-cloud.cpp -- Opens, saves and leaves files with cloud saving on.
+ *                                                                  *
+ * Copyright (C) 2026 the gnucash-shunk-ext authors                 *
+ *                                                                  *
+ * This program is free software; you can redistribute it and/or    *
+ * modify it under the terms of the GNU General Public License as   *
+ * published by the Free Software Foundation; either version 2 of   *
+ * the License, or (at your option) any later version.              *
+ *                                                                  *
+ * This program is distributed in the hope that it will be useful,  *
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of   *
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the    *
+ * GNU General Public License for more details.                     *
+ *                                                                  *
+ * You should have received a copy of the GNU General Public License*
+ * along with this program; if not, see                             *
+ * <https://www.gnu.org/licenses/>                                  *
+\********************************************************************/
+
+/* This runs the same functions as the menus do, on made-up books, and answers their dialogs. It doesn't
+ * open the main window, so the Save button and quitting from the menu are not covered here. */
+
+#include <config.h>
+
+#include <gtest/gtest.h>
+#include <gtk/gtk.h>
+
+#include <chrono>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "Account.h"
+#include "gnc-cloud-files.hpp"
+#include "gnc-commodity.h"
+#include "gnc-engine.h"
+#include "gnc-file-cloud.h"
+#include "gnc-file.h"
+#include "gnc-prefs-utils.h"
+#include "gnc-session.h"
+#include "gnc-ui-util.h"
+#include "gnc-uri-utils.h"
+#include "qof.h"
+
+namespace fs = std::filesystem;
+using namespace std::chrono_literals;
+using gnc::cloud::from_utf8;
+using gnc::cloud::to_utf8;
+
+static bool s_have_display;
+
+namespace
+{
+
+/* The answers of the lock dialog in gnc-file.c. */
+constexpr int open_anyway = 2;
+constexpr int open_read_only = 4;
+
+/* Answers each dialog in turn, and keeps what it said. */
+class Answers
+{
+public:
+    Answers () : m_timer {g_timeout_add (20, check, this)} {}
+    ~Answers () { g_source_remove (m_timer); }
+
+    std::deque<int> next;
+    std::vector<std::string> texts;
+
+private:
+    /* A dialog without any is only waiting for something. */
+    static bool has_buttons (GtkDialog *dialog)
+    {
+        for (auto response : std::initializer_list<int>
+                 {GTK_RESPONSE_OK, GTK_RESPONSE_CANCEL, GTK_RESPONSE_CLOSE, GTK_RESPONSE_YES, open_anyway})
+            if (gtk_dialog_get_widget_for_response (dialog, response))
+                return true;
+        return false;
+    }
+
+    static gboolean check (gpointer data)
+    {
+        auto self = static_cast<Answers*> (data);
+        auto windows = gtk_window_list_toplevels ();
+        GtkWidget *found = nullptr;
+        for (auto node = windows; node && !found; node = node->next)
+        {
+            auto widget = GTK_WIDGET (node->data);
+            if (GTK_IS_MESSAGE_DIALOG (widget) && gtk_widget_get_visible (widget) &&
+                has_buttons (GTK_DIALOG (widget)))
+                found = widget;
+        }
+        g_list_free (windows);
+        if (!found)
+            return G_SOURCE_CONTINUE;
+
+        char *text = nullptr, *more = nullptr;
+        g_object_get (found, "text", &text, "secondary-text", &more, nullptr);
+        self->texts.push_back (std::string {text ? text : ""} + "\n" + (more ? more : ""));
+        g_free (text);
+        g_free (more);
+
+        int answer = GTK_RESPONSE_DELETE_EVENT;
+        if (!self->next.empty ())
+        {
+            answer = self->next.front ();
+            self->next.pop_front ();
+        }
+        gtk_dialog_response (GTK_DIALOG (found), answer);
+        return G_SOURCE_CONTINUE;
+    }
+
+    guint m_timer;
+};
+
+std::string
+read (const fs::path& path)
+{
+    std::ifstream in {path, std::ios::binary};
+    return {std::istreambuf_iterator<char> {in}, {}};
+}
+
+int
+count (const fs::path& folder)
+{
+    return fs::exists (folder)
+        ? std::distance (fs::directory_iterator {folder}, fs::directory_iterator {}) : 0;
+}
+
+void
+add_account (QofBook *book, const char *name)
+{
+    auto account = xaccMallocAccount (book);
+    xaccAccountBeginEdit (account);
+    xaccAccountSetName (account, name);
+    xaccAccountSetType (account, ACCT_TYPE_BANK);
+    auto currencies = gnc_commodity_table_get_table (book);
+    xaccAccountSetCommodity (account, gnc_commodity_table_lookup (currencies, "CURRENCY", "USD"));
+    gnc_account_append_child (gnc_book_get_root_account (book), account);
+    xaccAccountCommitEdit (account);
+}
+
+bool
+has_account (const char *name)
+{
+    return gnc_account_lookup_by_name (gnc_book_get_root_account (gnc_get_current_book ()), name);
+}
+
+/* Handle events until done, or for ten seconds. */
+bool
+run_until (const std::function<bool()>& done)
+{
+    auto end = std::chrono::steady_clock::now () + 10s;
+    while (!done ())
+    {
+        if (std::chrono::steady_clock::now () > end)
+            return false;
+        while (gtk_events_pending ())
+            gtk_main_iteration ();
+        g_usleep (5000);
+    }
+    return true;
+}
+
+} // namespace
+
+class FileCloud : public ::testing::Test
+{
+protected:
+    void SetUp () override
+    {
+        if (!s_have_display)
+            GTEST_SKIP () << "no display";
+        fs::create_directories (root / "local");
+        fs::create_directories (cloud);
+        g_setenv ("GNC_CLOUD_TEST_FOLDER", to_utf8 (cloud).c_str (), TRUE);
+    }
+
+    ~FileCloud () override
+    {
+        if (gnc_current_session_exist ())
+        {
+            qof_book_mark_session_saved (gnc_get_current_book ());
+            gnc_file_quit ();
+        }
+        g_unsetenv ("GNC_CLOUD_TEST_FOLDER");
+        std::error_code ignored;
+        fs::remove_all (root, ignored);
+    }
+
+    static fs::path make_root ()
+    {
+        std::unique_ptr<char, decltype (&g_free)>
+            dir {g_dir_make_tmp ("gnc-file-cloud-XXXXXX", nullptr), g_free};
+        return from_utf8 (dir.get ());
+    }
+
+    /* Write a book with one account, as another computer would. */
+    void write_book (const fs::path& path, const char *account)
+    {
+        fs::remove (path);
+        auto session = qof_session_new (qof_book_new ());
+        std::unique_ptr<char, decltype (&g_free)>
+            uri {gnc_uri_create_uri ("xml", nullptr, 0, nullptr, nullptr, to_utf8 (path).c_str ()),
+                 g_free};
+        qof_session_begin (session, uri.get (), SESSION_NEW_STORE);
+        add_account (qof_session_get_book (session), account);
+        qof_session_save (session, nullptr);
+        EXPECT_EQ (qof_session_get_error (session), ERR_BACKEND_NO_ERR);
+        qof_session_end (session);
+        qof_session_destroy (session);
+    }
+
+    bool open () { return gnc_file_open_file (nullptr, to_utf8 (local).c_str (), FALSE); }
+
+    void auto_save ()
+    {
+        gnc_file_cloud_set_auto_save (TRUE);
+        gnc_file_save (nullptr);
+        gnc_file_cloud_set_auto_save (FALSE);
+    }
+
+    static bool uploaded () { return run_until ([] { return !gnc_file_cloud_is_pending (); }); }
+
+    /* A book that is the same here and in the cloud, and open. */
+    void open_synced ()
+    {
+        write_book (cloud_file, "First");
+        ASSERT_TRUE (open ());
+        ASSERT_TRUE (has_account ("First"));
+        ASSERT_FALSE (gnc_file_cloud_is_pending ());
+    }
+
+    fs::path root {make_root ()};
+    fs::path cloud {root / "cloud"};
+    fs::path local {root / "local" / "book.gnucash"};
+    fs::path cloud_file {cloud / "book.gnucash"};
+    Answers answers;
+};
+
+TEST_F (FileCloud, a_file_only_in_the_cloud_is_downloaded)
+{
+    open_synced ();
+    EXPECT_EQ (read (local), read (cloud_file));
+    EXPECT_TRUE (answers.texts.empty ());
+}
+
+TEST_F (FileCloud, a_newer_cloud_copy_replaces_the_local_file)
+{
+    open_synced ();
+    gnc_file_quit ();
+    write_book (cloud_file, "Second");
+
+    ASSERT_TRUE (open ());
+    EXPECT_TRUE (has_account ("Second"));
+    EXPECT_EQ (count (root / "local" / "history"), 1);
+    EXPECT_TRUE (answers.texts.empty ());
+}
+
+TEST_F (FileCloud, the_user_is_told_where_unsent_changes_went)
+{
+    open_synced ();
+    add_account (gnc_get_current_book (), "Unsent");
+    auto_save ();
+    gnc_file_quit ();
+    write_book (cloud_file, "Second");
+
+    answers.next = {GTK_RESPONSE_OK};
+    ASSERT_TRUE (open ());
+    EXPECT_TRUE (has_account ("Second"));
+    EXPECT_FALSE (has_account ("Unsent"));
+    ASSERT_EQ (answers.texts.size (), 1u);
+    EXPECT_NE (answers.texts[0].find ("history"), std::string::npos);
+}
+
+TEST_F (FileCloud, a_stale_lock_does_not_hide_a_newer_version)
+{
+    open_synced ();
+    gnc_file_quit ();
+    write_book (cloud_file, "Second");
+    std::ofstream {root / "local" / "book.gnucash.LCK"} << "";
+
+    answers.next = {open_anyway};
+    ASSERT_TRUE (open ());
+    EXPECT_TRUE (has_account ("Second"));
+}
+
+TEST_F (FileCloud, a_file_locked_by_another_program_is_not_replaced)
+{
+    open_synced ();
+    gnc_file_quit ();
+    write_book (cloud_file, "Second");
+    std::ofstream {root / "local" / "book.gnucash.LCK"} << "";
+
+    answers.next = {open_read_only};
+    ASSERT_TRUE (open ());
+    EXPECT_TRUE (has_account ("First"));
+    EXPECT_EQ (count (root / "local" / "history"), 0);
+}
+
+TEST_F (FileCloud, offline_the_local_file_can_be_opened)
+{
+    open_synced ();
+    gnc_file_quit ();
+    fs::rename (cloud, root / "away");
+
+    answers.next = {GTK_RESPONSE_OK};
+    ASSERT_TRUE (open ());
+    EXPECT_TRUE (has_account ("First"));
+    EXPECT_EQ (answers.texts.size (), 1u);
+}
+
+TEST_F (FileCloud, offline_opening_can_be_cancelled)
+{
+    open_synced ();
+    gnc_file_quit ();
+    fs::rename (cloud, root / "away");
+
+    answers.next = {GTK_RESPONSE_CANCEL};
+    EXPECT_FALSE (open ());
+    EXPECT_FALSE (has_account ("First"));
+    EXPECT_FALSE (fs::exists (root / "local" / "book.gnucash.LCK"));
+    EXPECT_TRUE (fs::exists (local));
+}
+
+TEST_F (FileCloud, a_user_save_goes_to_the_cloud_at_once)
+{
+    open_synced ();
+    add_account (gnc_get_current_book (), "Added");
+    gnc_file_save (nullptr);
+    ASSERT_TRUE (uploaded ());
+    EXPECT_EQ (read (local), read (cloud_file));
+    EXPECT_EQ (count (cloud / "history"), 1);
+    EXPECT_TRUE (answers.texts.empty ());
+}
+
+TEST_F (FileCloud, an_auto_save_waits_and_leaving_asks)
+{
+    open_synced ();
+    auto before = read (cloud_file);
+    add_account (gnc_get_current_book (), "Added");
+    auto_save ();
+    EXPECT_TRUE (gnc_file_cloud_is_pending ());
+    EXPECT_NE (read (local), before);
+
+    answers.next = {GTK_RESPONSE_CANCEL};
+    EXPECT_FALSE (gnc_file_query_save (nullptr, TRUE));
+    EXPECT_TRUE (gnc_file_cloud_is_pending ());
+
+    answers.next = {GTK_RESPONSE_CLOSE};
+    EXPECT_TRUE (gnc_file_query_save (nullptr, TRUE));
+    EXPECT_EQ (read (cloud_file), before);
+
+    answers.next = {GTK_RESPONSE_YES};
+    EXPECT_TRUE (gnc_file_query_save (nullptr, TRUE));
+    EXPECT_FALSE (gnc_file_cloud_is_pending ());
+    EXPECT_EQ (read (cloud_file), read (local));
+    EXPECT_EQ (answers.texts.size (), 3u);
+}
+
+TEST_F (FileCloud, declined_changes_are_still_pending_next_time)
+{
+    open_synced ();
+    add_account (gnc_get_current_book (), "Added");
+    auto_save ();
+    gnc_file_quit ();
+
+    ASSERT_TRUE (open ());
+    EXPECT_TRUE (has_account ("Added"));
+    EXPECT_TRUE (gnc_file_cloud_is_pending ());
+    gnc_file_cloud_save_now ();
+    EXPECT_TRUE (uploaded ());
+    EXPECT_EQ (read (cloud_file), read (local));
+}
+
+TEST_F (FileCloud, leaving_right_after_saving_waits_without_asking)
+{
+    open_synced ();
+    add_account (gnc_get_current_book (), "Added");
+    gnc_file_save (nullptr);
+    EXPECT_TRUE (gnc_file_query_save (nullptr, TRUE));
+    EXPECT_EQ (read (cloud_file), read (local));
+    EXPECT_TRUE (answers.texts.empty ());
+}
+
+TEST_F (FileCloud, a_failed_cloud_save_keeps_the_local_one_and_can_be_retried)
+{
+    open_synced ();
+    auto before = read (local);
+    fs::rename (cloud, root / "away");
+    add_account (gnc_get_current_book (), "Added");
+    gnc_file_save (nullptr);
+    EXPECT_TRUE (run_until ([this] { return !answers.texts.empty (); }));
+    EXPECT_FALSE (qof_book_session_not_saved (gnc_get_current_book ()));
+    EXPECT_NE (read (local), before);
+    EXPECT_TRUE (gnc_file_cloud_is_pending ());
+
+    /* Asked, then told that it failed again. */
+    answers.next = {GTK_RESPONSE_YES, GTK_RESPONSE_CANCEL};
+    EXPECT_FALSE (gnc_file_query_save (nullptr, TRUE));
+
+    fs::rename (root / "away", cloud);
+    answers.next = {GTK_RESPONSE_YES};
+    EXPECT_TRUE (gnc_file_query_save (nullptr, TRUE));
+    EXPECT_EQ (read (cloud_file), read (local));
+}
+
+TEST_F (FileCloud, save_as_asks_about_the_old_file_and_uploads_the_new_one)
+{
+    open_synced ();
+    add_account (gnc_get_current_book (), "Added");
+    auto_save ();
+    auto other = root / "local" / "other.gnucash";
+
+    answers.next = {GTK_RESPONSE_CANCEL};
+    gnc_file_do_save_as (nullptr, to_utf8 (other).c_str ());
+    EXPECT_FALSE (fs::exists (other));
+
+    answers.next = {GTK_RESPONSE_YES};
+    gnc_file_do_save_as (nullptr, to_utf8 (other).c_str ());
+    ASSERT_TRUE (uploaded ());
+    EXPECT_EQ (read (cloud_file), read (local));
+    EXPECT_EQ (read (cloud / "other.gnucash"), read (other));
+}
+
+TEST_F (FileCloud, reverting_asks_nothing_about_the_cloud)
+{
+    open_synced ();
+    add_account (gnc_get_current_book (), "Saved");
+    auto_save ();
+    add_account (gnc_get_current_book (), "Unsaved");
+
+    answers.next = {GTK_RESPONSE_YES};
+    gnc_file_revert (nullptr);
+    EXPECT_TRUE (has_account ("Saved"));
+    EXPECT_FALSE (has_account ("Unsaved"));
+    EXPECT_TRUE (gnc_file_cloud_is_pending ());
+    EXPECT_EQ (answers.texts.size (), 1u);
+}
+
+TEST_F (FileCloud, turned_off_it_does_nothing)
+{
+    g_unsetenv ("GNC_CLOUD_TEST_FOLDER");
+    write_book (local, "First");
+    write_book (cloud_file, "Second");
+    auto before = read (cloud_file);
+
+    ASSERT_TRUE (open ());
+    EXPECT_TRUE (has_account ("First"));
+    add_account (gnc_get_current_book (), "Added");
+    gnc_file_save (nullptr);
+    EXPECT_FALSE (gnc_file_cloud_is_pending ());
+    EXPECT_TRUE (gnc_file_query_save (nullptr, TRUE));
+    EXPECT_EQ (read (cloud_file), before);
+    EXPECT_TRUE (answers.texts.empty ());
+}
+
+int
+main (int argc, char **argv)
+{
+    ::testing::InitGoogleTest (&argc, argv);
+
+    /* Keep away from the real settings and data. */
+    std::unique_ptr<char, decltype (&g_free)>
+        home {g_dir_make_tmp ("gnc-file-cloud-home-XXXXXX", nullptr), g_free};
+    g_setenv ("GNC_DATA_HOME", home.get (), TRUE);
+    g_setenv ("GNC_CONFIG_HOME", home.get (), TRUE);
+    g_setenv ("GSETTINGS_BACKEND", "memory", TRUE);
+
+    s_have_display = gtk_init_check (&argc, &argv);
+    gnc_engine_init (argc, argv);
+    gnc_prefs_init ();
+    gnc_file_cloud_init ();
+    auto result = RUN_ALL_TESTS ();
+
+    std::error_code ignored;
+    fs::remove_all (from_utf8 (home.get ()), ignored);
+    return result;
+}

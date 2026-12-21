@@ -5,17 +5,22 @@ add_subdirectory(test)
 
 set(cloud_HEADERS
   gnc-cloud-files.hpp
+  gnc-cloud-folder-store.hpp
   gnc-cloud-store.hpp
   gnc-cloud-sync.hpp
+  gnc-cloud-uploader.hpp
 )
 
 set(cloud_SOURCES
   gnc-cloud-files.cpp
+  gnc-cloud-folder-store.cpp
   gnc-cloud-sync.cpp
+  gnc-cloud-uploader.cpp
 )
 
 add_library(gnc-cloud ${cloud_SOURCES} ${cloud_HEADERS})
-target_link_libraries(gnc-cloud PkgConfig::GLIB2)
+find_package(Threads REQUIRED)
+target_link_libraries(gnc-cloud PkgConfig::GLIB2 Threads::Threads)
 target_compile_definitions(gnc-cloud PRIVATE -DG_LOG_DOMAIN=\"gnc.cloud\")
 target_include_directories(gnc-cloud PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 

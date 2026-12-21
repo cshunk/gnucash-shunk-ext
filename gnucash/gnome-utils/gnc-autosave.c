@@ -2,6 +2,7 @@
  * gnc-autosave.c -- Functions related to the auto-save feature.
  *
  * Copyright (C) 2007 Christian Stimming <stimming@tuhh.de>
+ * Modified 2026-12-21 for gnucash-shunk-ext: cloud saving.
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License as
@@ -26,6 +27,7 @@
 #include "gnc-session.h"
 #include "gnc-ui.h"
 #include "gnc-file.h"
+#include "gnc-file-cloud.h"
 #include "gnc-window.h"
 #include "gnc-prefs.h"
 #include "gnc-main-window.h"
@@ -209,7 +211,9 @@ static gboolean autosave_timeout_cb(gpointer user_data)
         else
             DEBUG("autosave_timeout_cb: toplevel is not a GNC_WINDOW\n");
 
+        gnc_file_cloud_set_auto_save (TRUE);
         gnc_file_save (GTK_WINDOW (toplevel));
+        gnc_file_cloud_set_auto_save (FALSE);
 
         gnc_main_window_set_progressbar_window(NULL);
 

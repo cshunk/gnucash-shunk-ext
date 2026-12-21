@@ -2,6 +2,7 @@
  * gnc-plugin-basic-commands.c --
  *
  * Copyright (C) 2005 David Hampton <hampton@employees.org>
+ * Modified 2026-12-21 for gnucash-shunk-ext: cloud saving.
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License as
@@ -48,6 +49,7 @@
 #include "assistant-loan.h"
 #include "gnc-engine.h"
 #include "gnc-file.h"
+#include "gnc-file-cloud.h"
 #include "gnc-gui-query.h"
 #include "gnc-main-window.h"
 #include "gnc-ui.h"
@@ -169,8 +171,14 @@ static const gchar *readwrite_only_active_actions[] =
  */
 static const gchar *dirty_only_active_actions[] =
 {
-    "FileSaveAction",
     "FileRevertAction",
+    NULL
+};
+
+/** Saving also makes sense when saved changes haven't reached the cloud. */
+static const gchar *save_actions[] =
+{
+    "FileSaveAction",
     NULL
 };
 
@@ -252,6 +260,8 @@ static void update_inactive_actions (GncPluginPage *plugin_page)
                                     is_readwrite);
     gnc_plugin_set_actions_enabled (G_ACTION_MAP(simple_action_group), dirty_only_active_actions,
                                     is_dirty);
+    gnc_plugin_set_actions_enabled (G_ACTION_MAP(simple_action_group), save_actions,
+                                    is_dirty || gnc_file_cloud_is_pending ());
 }
 
 static void
@@ -380,6 +390,13 @@ gnc_main_window_cmd_file_save (GSimpleAction *simple,
     if (!gnc_main_window_all_finish_pending () ||
         gnc_file_save_in_progress())
         return;
+
+    /* If only the cloud is behind, there is nothing to save here. */
+    if (!qof_book_session_not_saved (gnc_get_current_book ()) && gnc_file_cloud_is_pending ())
+    {
+        gnc_file_cloud_save_now ();
+        return;
+    }
 
     gnc_window_set_progressbar_window (GNC_WINDOW(data->window));
     gnc_file_save (GTK_WINDOW(data->window));

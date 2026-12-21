@@ -27,9 +27,10 @@
 
 #include <glib.h>
 
-#include "folder-store.hpp"
+#include "fake-store.hpp"
 #include "gnc-cloud-files.hpp"
 #include "gnc-cloud-sync.hpp"
+#include "gnc-cloud-uploader.hpp"
 
 namespace fs = std::filesystem;
 using namespace gnc::cloud;
@@ -102,7 +103,7 @@ protected:
     fs::path cloud_file {root / "cloud" / name};
     fs::path desktop_file {root / "desktop" / name};
     fs::path laptop_file {root / "laptop" / name};
-    FolderStore store {root / "cloud"};
+    FakeStore store {root / "cloud"};
     Sync desktop {sync (store, desktop_file, "desktop")};
     Sync laptop {sync (store, laptop_file, "laptop")};
 };
@@ -216,7 +217,7 @@ TEST_F (CloudSync, records_are_kept_apart_by_store)
     write (desktop_file, "one");
     desktop.push ();
 
-    FolderStore other_store {root / "other"};
+    FakeStore other_store {root / "other"};
     EXPECT_TRUE (sync (other_store, desktop_file, "desktop").has_pending_changes ());
 }
 
@@ -347,4 +348,179 @@ TEST (UploadSchedule, a_user_save_is_due_at_once)
     EXPECT_TRUE (schedule.is_due (start + 5min));
     schedule.clear ();
     EXPECT_FALSE (schedule.waiting ());
+}
+
+TEST_F (CloudSync, a_file_is_known_once_saved_or_synced)
+{
+    write (desktop_file, "one");
+    EXPECT_FALSE (desktop.is_known ());
+    desktop.remember_unsent ();
+    EXPECT_TRUE (desktop.is_known ());
+    EXPECT_TRUE (desktop.has_pending_changes ());
+
+    desktop.push ();
+    desktop.remember_unsent ();
+    EXPECT_FALSE (desktop.has_pending_changes ());
+}
+
+TEST_F (CloudSync, a_file_never_synced_is_compared_by_time_even_if_known)
+{
+    write (cloud_file, "cloud");
+    write (desktop_file, "local");
+    make_older (cloud_file);
+    desktop.remember_unsent ();
+    EXPECT_FALSE (desktop.cloud_is_newer ());
+}
+
+/* The open file on one computer. Times are given, so nothing waits for the clock. */
+class CloudUploader : public CloudSync
+{
+protected:
+    using Event = Uploader::Event;
+
+    std::unique_ptr<Uploader> open_file ()
+    {
+        auto result = std::make_unique<Uploader> (fake, desktop_file, root / "desktop" / "state");
+        result->opened (start);
+        return result;
+    }
+
+    /* Wait for the transfer that is running to end. */
+    static Event wait (Uploader& uploader, Uploader::TimePoint now)
+    {
+        for (int i = 0; i < 1000; ++i)
+        {
+            if (auto event = uploader.poll (now); event != Event::none)
+                return event;
+            g_usleep (5000);
+        }
+        return Event::none;
+    }
+
+    Uploader::TimePoint start {};
+    std::shared_ptr<FakeStore> fake {std::make_shared<FakeStore> (root / "cloud")};
+};
+
+TEST_F (CloudUploader, only_looking_at_a_new_file_does_not_upload_it)
+{
+    write (desktop_file, "one");
+    auto uploader = open_file ();
+    EXPECT_FALSE (uploader->pending ());
+    EXPECT_FALSE (uploader->active ());
+    EXPECT_EQ (uploader->poll (start + 24h), Event::none);
+    EXPECT_EQ (fake->requests, 0);
+}
+
+TEST_F (CloudUploader, a_user_save_uploads_at_once)
+{
+    write (desktop_file, "one");
+    auto uploader = open_file ();
+    uploader->saved (false, start);
+    EXPECT_TRUE (uploader->pending ());
+    EXPECT_EQ (uploader->poll (start), Event::started);
+    EXPECT_EQ (wait (*uploader, start), Event::finished);
+    EXPECT_EQ (read (cloud_file), "one");
+    EXPECT_FALSE (uploader->pending ());
+    EXPECT_FALSE (uploader->active ());
+}
+
+TEST_F (CloudUploader, auto_saves_make_one_upload_of_the_last_version)
+{
+    write (desktop_file, "one");
+    auto uploader = open_file ();
+    for (auto minutes : {0min, 10min, 20min})
+    {
+        write (desktop_file, "after " + std::to_string (minutes.count ()));
+        uploader->saved (true, start + minutes);
+    }
+    EXPECT_EQ (uploader->poll (start + 29min), Event::none);
+    EXPECT_TRUE (uploader->pending ());
+    EXPECT_FALSE (uploader->in_progress (start + 29min));
+
+    EXPECT_EQ (uploader->poll (start + 30min), Event::started);
+    EXPECT_EQ (wait (*uploader, start + 30min), Event::finished);
+    EXPECT_EQ (read (cloud_file), "after 20");
+    EXPECT_EQ (fake->uploads, 1);
+    EXPECT_FALSE (uploader->active ());
+}
+
+TEST_F (CloudUploader, saving_during_an_upload_sends_the_new_version_too)
+{
+    std::promise<void> release;
+    fake->hold = release.get_future ().share ();
+    write (desktop_file, "one");
+    auto uploader = open_file ();
+    uploader->saved (false, start);
+    ASSERT_EQ (uploader->poll (start), Event::started);
+
+    write (desktop_file, "two");
+    uploader->saved (false, start);
+    EXPECT_EQ (uploader->poll (start), Event::none);
+    release.set_value ();
+
+    EXPECT_EQ (wait (*uploader, start), Event::finished);
+    EXPECT_EQ (read (cloud_file), "one");
+    EXPECT_TRUE (uploader->pending ());
+    EXPECT_EQ (uploader->poll (start), Event::started);
+    EXPECT_EQ (wait (*uploader, start), Event::finished);
+    EXPECT_EQ (read (cloud_file), "two");
+    EXPECT_FALSE (uploader->pending ());
+}
+
+TEST_F (CloudUploader, a_failure_is_reported_once_and_can_be_tried_again)
+{
+    write (desktop_file, "one");
+    auto uploader = open_file ();
+    fake->offline = true;
+    uploader->saved (false, start);
+    ASSERT_EQ (uploader->poll (start), Event::started);
+    EXPECT_EQ (wait (*uploader, start), Event::failed);
+    EXPECT_EQ (uploader->error (), "offline");
+    EXPECT_TRUE (uploader->pending ());
+    EXPECT_FALSE (uploader->active ());
+    EXPECT_EQ (contents (root / "desktop"), Texts {"one"});
+
+    fake->offline = false;
+    uploader->upload_now (start);
+    ASSERT_EQ (uploader->poll (start), Event::started);
+    EXPECT_EQ (wait (*uploader, start), Event::finished);
+    EXPECT_FALSE (uploader->pending ());
+}
+
+TEST_F (CloudUploader, changes_left_unsent_are_queued_when_reopened)
+{
+    write (desktop_file, "one");
+    open_file ()->saved (true, start);
+
+    auto uploader = open_file ();
+    EXPECT_TRUE (uploader->pending ());
+    EXPECT_FALSE (uploader->in_progress (start));
+    EXPECT_EQ (uploader->poll (start + 30min), Event::started);
+    EXPECT_EQ (wait (*uploader, start + 30min), Event::finished);
+    EXPECT_FALSE (open_file ()->pending ());
+}
+
+TEST_F (CloudUploader, saving_the_same_content_uploads_nothing)
+{
+    write (desktop_file, "one");
+    desktop.push ();
+    auto uploader = open_file ();
+    uploader->saved (false, start);
+    EXPECT_EQ (uploader->poll (start), Event::finished);
+    EXPECT_FALSE (uploader->pending ());
+    EXPECT_EQ (fake->uploads, 0);
+}
+
+TEST (FolderStore, is_unreachable_while_the_folder_is_missing)
+{
+    FolderStore store {fs::temp_directory_path () / "gnc-cloud-no-such-folder"};
+    try
+    {
+        store.current ("book.gnucash");
+        FAIL () << "expected an error";
+    }
+    catch (const StoreError& error)
+    {
+        EXPECT_EQ (error.kind (), StoreError::Kind::unreachable);
+    }
 }

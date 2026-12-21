@@ -37,6 +37,9 @@ namespace gnc::cloud
 namespace
 {
 
+/* The version id in the record of a file that has never been synced. */
+constexpr const char* never_synced = "-";
+
 /** A temporary file beside the real one, so that it can be renamed into place. Removed at the end. */
 class TempFile
 {
@@ -135,6 +138,8 @@ Sync::cloud_is_newer ()
         return true;
 
     auto record = load_record ();
+    if (record && record->cloud_id == never_synced)
+        record.reset ();
     if (record && record->cloud_id == cloud->id)
         return false;
 
@@ -156,6 +161,13 @@ Sync::has_pending_changes () const
         return false;
     auto record = load_record ();
     return !record || record->local_md5 != file_md5 (m_local);
+}
+
+void
+Sync::remember_unsent () const
+{
+    if (!is_known ())
+        save_record ({never_synced, std::string (32, '0')});
 }
 
 Sync::FetchResult
@@ -192,19 +204,22 @@ Sync::fetch ()
     return result;
 }
 
-void
-Sync::push ()
+std::function<void()>
+Sync::prepare_push ()
 {
     /* Upload a copy, because the user may save again while the upload is running. */
-    TempFile temp {m_local, ".cloud-upload"};
-    fs::copy_file (m_local, temp.path ());
-    auto md5 = file_md5 (temp.path ());
+    auto temp = std::make_shared<TempFile> (m_local, ".cloud-upload");
+    fs::copy_file (m_local, temp->path ());
 
-    if (m_store.current (m_name))
-        m_store.archive (m_name, history_name ());
-    auto version = m_store.upload (m_name, temp.path ());
-    check_transfer (version, md5, "The upload");
-    save_record ({version.id, md5});
+    return [this, temp]
+    {
+        auto md5 = file_md5 (temp->path ());
+        if (m_store.current (m_name))
+            m_store.archive (m_name, history_name ());
+        auto version = m_store.upload (m_name, temp->path ());
+        check_transfer (version, md5, "The upload");
+        save_record ({version.id, md5});
+    };
 }
 
 } // namespace gnc::cloud

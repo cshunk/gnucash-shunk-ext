@@ -59,6 +59,13 @@ public:
      *  store. It is true for a file that has never been uploaded. */
     bool has_pending_changes () const;
 
+    /** Whether the file has been synced with the store, or saved while cloud saving was on. */
+    bool is_known () const { return load_record ().has_value (); }
+
+    /** Note that a file that isn't in the store yet has been saved and should go there, so that this is
+     *  still known the next time it is opened. */
+    void remember_unsent () const;
+
     struct FetchResult
     {
         /** Where the replaced local file is now, if there was one. */
@@ -72,7 +79,11 @@ public:
     FetchResult fetch ();
 
     /** Copy the store's version to its history folder, then upload the local file. */
-    void push ();
+    void push () { prepare_push () (); }
+
+    /** Do the part of push() that uses the local file, and return the rest, which can run in another
+     *  thread. This object must outlive it, and must not be used while it runs. */
+    std::function<void()> prepare_push ();
 
 private:
     struct Record

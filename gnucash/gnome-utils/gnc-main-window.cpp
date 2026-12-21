@@ -4,6 +4,7 @@
  *
  * Copyright (C) 2003 Jan Arne Petersen <jpetersen@uni-bonn.de>
  * Copyright (C) 2003,2005,2006 David Hampton <hampton@employees.org>
+ * Modified 2026-12-21 for gnucash-shunk-ext: cloud saving.
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License as
@@ -54,6 +55,7 @@
 #include "qoflog.h"
 #include "gnc-features.h"
 #include "gnc-file.h"
+#include "gnc-file-cloud.h"
 #include "gnc-filepath-utils.h"
 #include "gnc-gkeyfile-utils.h"
 #include "gnc-gnome-utils.h"
@@ -1376,6 +1378,11 @@ gnc_main_window_quit(GncMainWindow *window)
         do_shutdown = !needs_save ||
             (needs_save &&
              !gnc_main_window_prompt_for_save(GTK_WIDGET(window)));
+        if (do_shutdown)
+            do_shutdown = gnc_file_cloud_query_upload (GTK_WINDOW(window), TRUE);
+        /* It's decided, so gnc_shutdown shouldn't ask again. */
+        if (do_shutdown)
+            gnc_file_cloud_forget ();
     }
     if (do_shutdown)
     {
@@ -1639,7 +1646,7 @@ gnc_main_window_update_title (GncMainWindow *window)
     g_free(title);
 }
 
-static void
+void
 gnc_main_window_update_all_titles (void)
 {
     g_list_foreach(active_windows,

@@ -1,0 +1,452 @@
+/********************************************************************\
+ * gnc-file-cloud.cpp -- Connects opening, saving and quitting to cloud saving.
+ *                                                                  *
+ * Copyright (C) 2026 the gnucash-shunk-ext authors                 *
+ *                                                                  *
+ * This program is free software; you can redistribute it and/or    *
+ * modify it under the terms of the GNU General Public License as   *
+ * published by the Free Software Foundation; either version 2 of   *
+ * the License, or (at your option) any later version.              *
+ *                                                                  *
+ * This program is distributed in the hope that it will be useful,  *
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of   *
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the    *
+ * GNU General Public License for more details.                     *
+ *                                                                  *
+ * You should have received a copy of the GNU General Public License*
+ * along with this program; if not, see                             *
+ * <https://www.gnu.org/licenses/>                                  *
+\********************************************************************/
+
+#include <config.h>
+
+#include <chrono>
+#include <cstring>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <future>
+#include <memory>
+#include <optional>
+#include <string>
+
+#include <glib/gi18n.h>
+#include <gtk/gtk.h>
+
+#include "dialog-utils.h"
+#include "gnc-cloud-files.hpp"
+#include "gnc-cloud-folder-store.hpp"
+#include "gnc-cloud-sync.hpp"
+#include "gnc-cloud-uploader.hpp"
+#include "gnc-file-cloud.h"
+#include "gnc-filepath-utils.h"
+#include "gnc-gui-query.h"
+#include "gnc-hooks.h"
+#include "gnc-main-window.h"
+#include "gnc-session.h"
+#include "gnc-ui.h"
+#include "gnc-uri-utils.h"
+#include "gnc-window.h"
+#include "qof.h"
+
+namespace fs = std::filesystem;
+using namespace gnc::cloud;
+using Event = Uploader::Event;
+
+static const QofLogModule log_module = "gnc.gui.cloud";
+
+/* The open file, if it is one that is saved to the cloud. */
+static std::unique_ptr<Uploader> s_uploader;
+static std::string s_path;
+
+static guint s_timer = 0;
+static gboolean s_auto_save = FALSE;
+/* Set while a dialog waits for the upload, and deals with the result itself. */
+static bool s_waiting = false;
+static GtkWidget *s_failure_dialog = nullptr;
+
+static Uploader::TimePoint
+now ()
+{
+    return std::chrono::steady_clock::now ();
+}
+
+/* The store that is set up, or null if cloud saving is off. There is no real store yet. The environment
+ * variable is for developing and testing: it makes a local folder stand in for one. */
+static std::shared_ptr<Store>
+make_store ()
+{
+    if (auto folder = g_getenv ("GNC_CLOUD_TEST_FOLDER"); folder && *folder)
+        return std::make_shared<FolderStore> (from_utf8 (folder));
+    return nullptr;
+}
+
+static fs::path
+state_dir ()
+{
+    return from_utf8 (gnc_userdata_dir ()) / "cloud-sync";
+}
+
+/* SQLite files are written as each change is made, so they can't be copied like XML files. */
+static bool
+is_sqlite (const fs::path& path)
+{
+    char start[16] {};
+    std::ifstream {path, std::ios::binary}.read (start, sizeof start);
+    return std::memcmp (start, "SQLite format 3", sizeof start) == 0;
+}
+
+/* The path of a session's file, or an empty string if it isn't an XML file. */
+static std::string
+session_path (QofSession *session)
+{
+    auto url = session ? qof_session_get_url (session) : nullptr;
+    if (!url || !*url || !gnc_uri_targets_local_fs (url))
+        return {};
+    std::unique_ptr<char, decltype (&g_free)>
+        scheme {gnc_uri_get_scheme (url), g_free}, path {gnc_uri_get_path (url), g_free};
+    if (!path || g_strcmp0 (scheme.get (), "sqlite3") == 0 || is_sqlite (from_utf8 (path.get ())))
+        return {};
+    return path.get ();
+}
+
+/* Keep the window responsive, but the user waiting, until done() is true. */
+static void
+wait_until (GtkWindow *parent, const char *message, const std::function<bool()>& done)
+{
+    /* Don't flash a dialog for something quick. */
+    for (int i = 0; i < 10; ++i)
+    {
+        if (done ())
+            return;
+        g_usleep (30000);
+    }
+
+    struct Wait
+    {
+        const std::function<bool()>& done;
+        GtkDialog *dialog;
+        bool finished;
+    };
+    auto dialog = gtk_message_dialog_new (parent, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO,
+                                          GTK_BUTTONS_NONE, "%s", message);
+    auto spinner = gtk_spinner_new ();
+    gtk_spinner_start (GTK_SPINNER (spinner));
+    gtk_box_pack_end (GTK_BOX (gtk_message_dialog_get_message_area (GTK_MESSAGE_DIALOG (dialog))),
+                      spinner, FALSE, FALSE, 6);
+    gtk_widget_show (spinner);
+
+    Wait wait {done, GTK_DIALOG (dialog), false};
+    auto check = [] (gpointer data) -> gboolean
+    {
+        auto wait = static_cast<Wait*> (data);
+        if (!wait->finished && wait->done ())
+        {
+            wait->finished = true;
+            gtk_dialog_response (wait->dialog, GTK_RESPONSE_OK);
+        }
+        return G_SOURCE_CONTINUE;
+    };
+    auto timer = g_timeout_add (100, check, &wait);
+    /* Closing the dialog can't stop a transfer, so just show it again. */
+    while (!wait.finished)
+        gtk_dialog_run (GTK_DIALOG (dialog));
+    g_source_remove (timer);
+    gtk_widget_destroy (dialog);
+}
+
+/* Run something slow in another thread, and return its result or throw its exception. */
+template <typename Function> static auto
+run_waiting (GtkWindow *parent, const char *message, Function function)
+{
+    auto result = std::async (std::launch::async, std::move (function));
+    wait_until (parent, message, [&result]
+    {
+        return result.wait_for (std::chrono::seconds {0}) == std::future_status::ready;
+    });
+    return result.get ();
+}
+
+static void
+show_status (const char *message)
+{
+    auto window = gnc_ui_get_main_window (nullptr);
+    if (!window || !GNC_IS_MAIN_WINDOW (window))
+        return;
+    auto statusbar = GTK_STATUSBAR (gnc_window_get_statusbar (GNC_WINDOW (window)));
+    auto context = gtk_statusbar_get_context_id (statusbar, "cloud");
+    gtk_statusbar_remove_all (statusbar, context);
+    if (message)
+        gtk_statusbar_push (statusbar, context, message);
+}
+
+/* Tell the user without interrupting, because this can happen at any time. */
+static void
+show_failure (const std::string& reason)
+{
+    if (s_failure_dialog)
+        gtk_widget_destroy (s_failure_dialog);
+    s_failure_dialog =
+        gtk_message_dialog_new (gnc_ui_get_main_window (nullptr), GTK_DIALOG_DESTROY_WITH_PARENT,
+                                GTK_MESSAGE_WARNING, GTK_BUTTONS_CLOSE,
+                                "%s", _("The file couldn't be saved to the cloud."));
+    gtk_message_dialog_format_secondary_text
+        (GTK_MESSAGE_DIALOG (s_failure_dialog),
+         _("Your changes are safe on this computer. Save again to try again.\n\n%s"),
+         reason.c_str ());
+    g_signal_connect (s_failure_dialog, "response", G_CALLBACK (gtk_widget_destroy), nullptr);
+    g_signal_connect (s_failure_dialog, "destroy", G_CALLBACK (gtk_widget_destroyed),
+                      &s_failure_dialog);
+    gtk_widget_show (s_failure_dialog);
+}
+
+/* Do whatever is due, and show what happened. */
+static void
+poll_uploader ()
+{
+    if (!s_uploader || s_waiting)
+        return;
+    switch (s_uploader->poll (now ()))
+    {
+    case Event::none:
+        return;
+    case Event::started:
+        show_status (_("Saving to the cloud…"));
+        break;
+    case Event::finished:
+        show_status (_("Saved to the cloud."));
+        break;
+    case Event::failed:
+        PWARN ("Cloud save failed: %s", s_uploader->error ().c_str ());
+        show_status (_("Not saved to the cloud."));
+        show_failure (s_uploader->error ());
+        break;
+    }
+    gnc_main_window_update_all_titles ();
+}
+
+static gboolean
+timer_cb (gpointer)
+{
+    poll_uploader ();
+    if (s_uploader && s_uploader->active ())
+        return G_SOURCE_CONTINUE;
+    s_timer = 0;
+    return G_SOURCE_REMOVE;
+}
+
+/* Call this after anything that can give the uploader something to do. */
+static void
+uploader_changed ()
+{
+    poll_uploader ();
+    if (!s_timer && s_uploader && s_uploader->active ())
+        s_timer = g_timeout_add_seconds (1, timer_cb, nullptr);
+    gnc_main_window_update_all_titles ();
+}
+
+static void
+follow (const std::string& path)
+{
+    gnc_file_cloud_forget ();
+    if (path.empty ())
+        return;
+    if (auto store = make_store ())
+    {
+        s_uploader = std::make_unique<Uploader> (store, from_utf8 (path), state_dir ());
+        s_path = path;
+    }
+}
+
+static void
+book_opened (QofSession *session, gpointer)
+{
+    follow (qof_book_is_readonly (qof_session_get_book (session)) ? "" : session_path (session));
+    if (!s_uploader)
+        return;
+    s_uploader->opened (now ());
+    uploader_changed ();
+}
+
+static void
+book_saved (QofSession *session, gpointer)
+{
+    auto path = session_path (session);
+    if (!s_uploader || path != s_path)
+        follow (path);
+    if (!s_uploader)
+        return;
+    s_uploader->saved (s_auto_save, now ());
+    uploader_changed ();
+}
+
+static void
+book_closed (QofSession*, gpointer)
+{
+    gnc_file_cloud_forget ();
+}
+
+void
+gnc_file_cloud_init (void)
+{
+    gnc_hook_add_dangler (HOOK_BOOK_OPENED, (GFunc)book_opened, nullptr, nullptr);
+    gnc_hook_add_dangler (HOOK_BOOK_SAVED, (GFunc)book_saved, nullptr, nullptr);
+    gnc_hook_add_dangler (HOOK_BOOK_CLOSED, (GFunc)book_closed, nullptr, nullptr);
+}
+
+void
+gnc_file_cloud_forget (void)
+{
+    if (s_timer)
+        g_source_remove (s_timer);
+    s_timer = 0;
+    s_uploader.reset ();
+    s_path.clear ();
+}
+
+void
+gnc_file_cloud_set_auto_save (gboolean auto_save)
+{
+    s_auto_save = auto_save;
+}
+
+gboolean
+gnc_file_cloud_is_pending (void)
+{
+    return s_uploader && s_uploader->pending ();
+}
+
+void
+gnc_file_cloud_save_now (void)
+{
+    if (!s_uploader)
+        return;
+    s_uploader->upload_now (now ());
+    uploader_changed ();
+}
+
+gboolean
+gnc_file_cloud_fetch_newer (GtkWindow *parent, const char *path_text, gboolean is_readonly)
+{
+    auto store = make_store ();
+    if (!store || !path_text || !*path_text)
+        return TRUE;
+
+    bool have_local = false;
+    std::string reason;
+    try
+    {
+        auto path = from_utf8 (path_text);
+        have_local = fs::exists (path);
+        if (have_local && is_sqlite (path))
+            return TRUE;
+        auto lock = path;
+        lock += ".LCK";
+        if (is_readonly && fs::exists (lock))
+            return TRUE;
+
+        Sync sync {*store, path, state_dir ()};
+        auto fetched = run_waiting (parent, _("Getting the latest version from the cloud…"),
+                                    [&sync] () -> std::optional<Sync::FetchResult>
+        {
+            if (!sync.cloud_is_newer ())
+                return std::nullopt;
+            return sync.fetch ();
+        });
+        if (fetched && fetched->had_pending_changes && fetched->history_file)
+            gnc_info_dialog (parent,
+                             _("The version in the cloud is newer, so it replaced the one on this "
+                               "computer, which had changes that weren't in the cloud. That version "
+                               "is now here:\n\n%s"),
+                             to_utf8 (*fetched->history_file).c_str ());
+        return TRUE;
+    }
+    catch (const std::exception& error)
+    {
+        reason = error.what ();
+        PWARN ("Cannot get the cloud version: %s", reason.c_str ());
+    }
+
+    const char *title = _("GnuCash couldn't check the cloud for a newer version of this file.");
+    if (!have_local)
+    {
+        gnc_warning_dialog (parent, "%s\n\n%s", title, reason.c_str ());
+        return TRUE;
+    }
+    auto dialog = gtk_message_dialog_new (parent, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING,
+                                          GTK_BUTTONS_NONE, "%s", title);
+    gtk_message_dialog_format_secondary_text
+        (GTK_MESSAGE_DIALOG (dialog),
+         _("You can open the version on this computer, but it may not be the latest.\n\n%s"),
+         reason.c_str ());
+    gtk_dialog_add_buttons (GTK_DIALOG (dialog), _("_Cancel"), GTK_RESPONSE_CANCEL,
+                            _("_Open This Version"), GTK_RESPONSE_OK, nullptr);
+    gtk_dialog_set_default_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+    auto response = gtk_dialog_run (GTK_DIALOG (dialog));
+    gtk_widget_destroy (dialog);
+    return response == GTK_RESPONSE_OK;
+}
+
+/* Finish what is due, and return whether everything is now in the store. */
+static bool
+finish_upload (GtkWindow *parent, std::string& reason)
+{
+    s_waiting = true;
+    bool failed = false;
+    wait_until (parent, _("Saving to the cloud…"), [&failed]
+    {
+        if (s_uploader->poll (now ()) == Event::failed)
+            failed = true;
+        return failed || !s_uploader->in_progress (now ());
+    });
+    s_waiting = false;
+    reason = failed ? s_uploader->error () : "";
+    return !s_uploader->pending ();
+}
+
+gboolean
+gnc_file_cloud_query_upload (GtkWindow *parent, gboolean can_cancel)
+{
+    std::string reason;
+    while (gnc_file_cloud_is_pending ())
+    {
+        if (s_uploader->in_progress (now ()) && finish_upload (parent, reason))
+            break;
+
+        auto dialog = gtk_message_dialog_new (parent, GTK_DIALOG_MODAL,
+                                              reason.empty () ? GTK_MESSAGE_QUESTION
+                                                              : GTK_MESSAGE_WARNING,
+                                              GTK_BUTTONS_NONE, "%s",
+                                              reason.empty () ? _("Save to the cloud?")
+                                              : _("The file couldn't be saved to the cloud."));
+        gtk_message_dialog_format_secondary_text
+            (GTK_MESSAGE_DIALOG (dialog), "%s%s%s",
+             _("Your changes are saved on this computer, but not in the cloud, so your other "
+               "computers can't get them yet."),
+             reason.empty () ? "" : "\n\n", reason.c_str ());
+        gtk_dialog_add_button (GTK_DIALOG (dialog), _("Continue _Without Saving to the Cloud"),
+                               GTK_RESPONSE_CLOSE);
+        if (can_cancel)
+            gtk_dialog_add_button (GTK_DIALOG (dialog), _("_Cancel"), GTK_RESPONSE_CANCEL);
+        gtk_dialog_add_button (GTK_DIALOG (dialog),
+                               reason.empty () ? _("_Save to the Cloud") : _("_Try Again"),
+                               GTK_RESPONSE_YES);
+        gtk_dialog_set_default_response (GTK_DIALOG (dialog), GTK_RESPONSE_YES);
+        auto response = gtk_dialog_run (GTK_DIALOG (dialog));
+        gtk_widget_destroy (dialog);
+
+        if (response == GTK_RESPONSE_CLOSE || (response != GTK_RESPONSE_YES && !can_cancel))
+            return TRUE;
+        if (response != GTK_RESPONSE_YES)
+        {
+            uploader_changed ();
+            return FALSE;
+        }
+        if (s_uploader)
+            s_uploader->upload_now (now ());
+    }
+    if (s_uploader)
+        uploader_changed ();
+    return TRUE;
+}

@@ -4,6 +4,7 @@
  *
  * Copyright (C) 2003 Jan Arne Petersen <jpetersen@uni-bonn.de>
  * Copyright (C) 2003,2005 David Hampton <hampton@employees.org>
+ * Modified 2026-12-21 for gnucash-shunk-ext: cloud saving.
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License as
@@ -573,6 +574,12 @@ GtkWidget *gnc_book_options_dialog_cb (gboolean modal, gchar *title,
  *  @return TRUE if gnc_gui_refresh_all should be called; otherwise FALSE.
  **/
 gboolean gnc_book_options_dialog_apply_helper(GncOptionDB * options);
+
+/**
+ * Updates every main window's title, and which actions are enabled, after something has changed in
+ * whether the book is saved.
+ **/
+void gnc_main_window_update_all_titles (void);
 
 #ifdef __cplusplus
 }

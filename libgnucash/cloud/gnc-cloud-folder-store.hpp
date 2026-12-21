@@ -1,5 +1,5 @@
 /********************************************************************\
- * folder-store.hpp -- A pretend cloud store for tests: a folder on this computer.
+ * gnc-cloud-folder-store.hpp -- A pretend cloud store that uses a local folder.
  *                                                                  *
  * Copyright (C) 2026 the gnucash-shunk-ext authors                 *
  *                                                                  *
@@ -26,29 +26,27 @@
 
 #include "gnc-cloud-store.hpp"
 
-class FolderStore : public gnc::cloud::Store
+namespace gnc::cloud
+{
+
+/** Stands in for a real store in development and testing. While the folder doesn't exist, the store is
+ *  "unreachable", so removing it imitates being offline. */
+class FolderStore : public Store
 {
 public:
     explicit FolderStore (std::filesystem::path folder) : m_folder {std::move (folder)} {}
 
     std::string identity () const override;
-    std::optional<gnc::cloud::Version> current (const std::string& name) override;
-    gnc::cloud::Version download (const std::string& name,
-                                  const std::filesystem::path& dest) override;
+    std::optional<Version> current (const std::string& name) override;
+    Version download (const std::string& name, const std::filesystem::path& dest) override;
     void archive (const std::string& name, const std::string& history_name) override;
-    gnc::cloud::Version upload (const std::string& name,
-                                const std::filesystem::path& source) override;
-
-    bool offline {};            ///< Every request fails.
-    bool fail_upload {};        ///< Uploads fail, but everything else works.
-    bool damage_download {};    ///< Downloads lose their last byte.
-    bool no_checksums {};       ///< Versions have no checksum.
-    int requests {};
+    Version upload (const std::string& name, const std::filesystem::path& source) override;
 
 private:
-    void request ();
-    gnc::cloud::Version version (const std::filesystem::path& path) const;
+    void check_reachable () const;
     std::filesystem::path m_folder;
 };
+
+} // namespace gnc::cloud
 
 #endif

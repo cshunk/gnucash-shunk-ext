@@ -4,8 +4,7 @@
 set(cloud_test_INCLUDES ${CMAKE_SOURCE_DIR}/libgnucash/cloud)
 set(cloud_test_LIBS gnc-cloud gtest)
 
-gnc_add_test(test-gnc-cloud-sync "gtest-gnc-cloud-sync.cpp;folder-store.cpp"
+gnc_add_test(test-gnc-cloud-sync gtest-gnc-cloud-sync.cpp
   cloud_test_INCLUDES cloud_test_LIBS)
 
-set_dist_list(test_cloud_DIST CMakeLists.txt gtest-gnc-cloud-sync.cpp folder-store.cpp
-  folder-store.hpp)
+set_dist_list(test_cloud_DIST CMakeLists.txt gtest-gnc-cloud-sync.cpp fake-store.hpp)
