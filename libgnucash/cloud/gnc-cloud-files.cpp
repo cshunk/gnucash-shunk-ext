@@ -47,8 +47,8 @@ from_utf8 (const std::string& text)
     return fs::path {std::u8string {text.begin (), text.end ()}};
 }
 
-std::string
-file_md5 (const fs::path& path)
+static std::string
+file_checksum (const fs::path& path, GChecksumType type)
 {
     std::ifstream in {path, std::ios::binary};
     if (!in)
@@ -56,7 +56,7 @@ file_md5 (const fs::path& path)
                                     std::make_error_code (std::errc::io_error)};
 
     std::unique_ptr<GChecksum, decltype (&g_checksum_free)>
-        sum {g_checksum_new (G_CHECKSUM_MD5), g_checksum_free};
+        sum {g_checksum_new (type), g_checksum_free};
     std::array<char, 65536> buffer;
     while (in.read (buffer.data (), buffer.size ()) || in.gcount ())
         g_checksum_update (sum.get (), reinterpret_cast<const guchar*> (buffer.data ()),
@@ -65,6 +65,18 @@ file_md5 (const fs::path& path)
         throw fs::filesystem_error {"cannot read", path,
                                     std::make_error_code (std::errc::io_error)};
     return g_checksum_get_string (sum.get ());
+}
+
+std::string
+file_md5 (const fs::path& path)
+{
+    return file_checksum (path, G_CHECKSUM_MD5);
+}
+
+std::string
+file_sha256 (const fs::path& path)
+{
+    return file_checksum (path, G_CHECKSUM_SHA256);
 }
 
 std::time_t

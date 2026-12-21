@@ -625,6 +625,7 @@ libgnucash/backend/xml/sixtp-to-dom-parser.cpp
 libgnucash/backend/xml/sixtp-utils.cpp
 libgnucash/cloud/gnc-cloud-files.cpp
 libgnucash/cloud/gnc-cloud-folder-store.cpp
+libgnucash/cloud/gnc-cloud-s3-store.cpp
 libgnucash/cloud/gnc-cloud-sync.cpp
 libgnucash/cloud/gnc-cloud-uploader.cpp
 libgnucash/core-utils/binreloc.c

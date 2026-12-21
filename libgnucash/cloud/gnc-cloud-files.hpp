@@ -32,8 +32,11 @@ std::string to_utf8 (const std::filesystem::path& path);
 std::filesystem::path from_utf8 (const std::string& text);
 
 /** MD5 checksum of a file's content, in lower-case hexadecimal. MD5 only detects damage and changes
- *  here, not tampering; it is the checksum that Google Drive provides. */
+ *  here, not tampering; stores keep it with the file. */
 std::string file_md5 (const std::filesystem::path& path);
+
+/** SHA-256 checksum of a file's content, in lower-case hexadecimal. */
+std::string file_sha256 (const std::filesystem::path& path);
 
 /** When the file was last changed, in seconds since 1970 UTC. */
 std::time_t file_modified (const std::filesystem::path& path);

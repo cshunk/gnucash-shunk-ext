@@ -6,6 +6,7 @@ add_subdirectory(test)
 set(cloud_HEADERS
   gnc-cloud-files.hpp
   gnc-cloud-folder-store.hpp
+  gnc-cloud-s3-store.hpp
   gnc-cloud-store.hpp
   gnc-cloud-sync.hpp
   gnc-cloud-uploader.hpp
@@ -14,13 +15,16 @@ set(cloud_HEADERS
 set(cloud_SOURCES
   gnc-cloud-files.cpp
   gnc-cloud-folder-store.cpp
+  gnc-cloud-s3-store.cpp
   gnc-cloud-sync.cpp
   gnc-cloud-uploader.cpp
 )
 
 add_library(gnc-cloud ${cloud_SOURCES} ${cloud_HEADERS})
 find_package(Threads REQUIRED)
-target_link_libraries(gnc-cloud PkgConfig::GLIB2 Threads::Threads)
+# For CURLOPT_PROTOCOLS_STR. Signing for S3 needs 7.75.
+find_package(CURL 7.85 REQUIRED)
+target_link_libraries(gnc-cloud PkgConfig::GLIB2 Threads::Threads CURL::libcurl)
 target_compile_definitions(gnc-cloud PRIVATE -DG_LOG_DOMAIN=\"gnc.cloud\")
 target_include_directories(gnc-cloud PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 

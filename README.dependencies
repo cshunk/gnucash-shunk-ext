@@ -86,6 +86,9 @@ Libraries/Deps
 
   zlib
 
+  libcurl               7.85                    Cloud saving (added 2026-12-21
+                                                for gnucash-shunk-ext)
+
   optional
   --------
   aqbanking             6.9.1                   online banking and SWIFT
