@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <future>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "gnc-cloud-sync.hpp"
@@ -48,6 +49,7 @@ public:
         started,    ///< A transfer has begun.
         finished,   ///< The upload was completed, or turned out not to be needed.
         failed,     ///< It failed, for the reason in error(). The changes are still pending.
+        conflict,   ///< The store has changes made elsewhere, so nothing was uploaded.
     };
 
     Uploader (std::shared_ptr<Store> store, std::filesystem::path local_file,
@@ -57,8 +59,21 @@ public:
     void opened (TimePoint now);
     /** The file was saved, by auto-save or by the user. */
     void saved (bool auto_save, TimePoint now);
-    /** The user asked for the pending changes to be uploaded. */
-    void upload_now (TimePoint now) { m_schedule.user_saved (now); }
+    /** The user asked for the pending changes to be uploaded.
+     *  @param replace Whether to replace the store's version even if it has changes made elsewhere. */
+    void upload_now (TimePoint now, bool replace = false)
+    {
+        m_schedule.user_saved (now);
+        m_replace = replace;
+    }
+
+    /** Whether the last upload ended in a conflict, and nothing has been done about it since. */
+    bool in_conflict () const { return m_in_conflict; }
+    /** The store's version that caused it, if known. */
+    const std::optional<Version>& conflict () const { return m_sync.conflict (); }
+    /** The user chose the store's version, so use that the next time the file is opened. Don't call it
+     *  while a transfer is running. This may throw std::filesystem::filesystem_error. */
+    void prefer_cloud ();
 
     /** Whether any saved changes haven't reached the store. */
     bool pending () const { return m_pending; }
@@ -79,6 +94,8 @@ private:
     Sync m_sync;
     UploadSchedule m_schedule;
     bool m_pending {};
+    bool m_replace {};
+    bool m_in_conflict {};
     std::string m_error;
     /* Must come last: destroying it waits for the transfer, which uses the members above. */
     std::future<void> m_transfer;

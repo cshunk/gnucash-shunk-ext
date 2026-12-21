@@ -39,6 +39,8 @@ namespace
 
 /* The version id in the record of a file that has never been synced. */
 constexpr const char* never_synced = "-";
+/* The version id in the record when the user prefers the store's version. No store uses this id. */
+constexpr const char* superseded = "superseded";
 
 /** A temporary file beside the real one, so that it can be renamed into place. Removed at the end. */
 class TempFile
@@ -98,7 +100,10 @@ Sync::load_record () const
     if (std::getline (in, format) && format == "gnucash-cloud-sync 1" &&
         std::getline (in, record.cloud_id) && std::getline (in, record.local_md5) &&
         !record.cloud_id.empty () && record.local_md5.size () == 32)
+    {
+        std::getline (in, record.sending);
         return record;
+    }
     return std::nullopt;
 }
 
@@ -110,6 +115,8 @@ Sync::save_record (const Record& record) const
     {
         std::ofstream out {temp.path ()};
         out << "gnucash-cloud-sync 1\n" << record.cloud_id << "\n" << record.local_md5 << "\n";
+        if (!record.sending.empty ())
+            out << record.sending << "\n";
         out.close ();
         if (!out)
             throw fs::filesystem_error {"cannot write", m_record_file,
@@ -129,6 +136,12 @@ Sync::history_name () const
 }
 
 bool
+Sync::is_our_upload (const Version& cloud, const std::optional<Record>& record)
+{
+    return record && !record->sending.empty () && record->sending == cloud.md5;
+}
+
+bool
 Sync::cloud_is_newer ()
 {
     auto cloud = m_store.current (m_name);
@@ -138,6 +151,11 @@ Sync::cloud_is_newer ()
         return true;
 
     auto record = load_record ();
+    if (is_our_upload (*cloud, record))
+    {
+        save_record ({cloud->id, cloud->md5, {}});
+        return false;
+    }
     if (record && record->cloud_id == never_synced)
         record.reset ();
     if (record && record->cloud_id == cloud->id)
@@ -147,7 +165,7 @@ Sync::cloud_is_newer ()
      * GnuCash was interrupted between a transfer and recording it. */
     if (auto md5 = file_md5 (m_local); md5 == cloud->md5)
     {
-        save_record ({cloud->id, md5});
+        save_record ({cloud->id, md5, {}});
         return false;
     }
 
@@ -167,7 +185,7 @@ void
 Sync::remember_unsent () const
 {
     if (!is_known ())
-        save_record ({never_synced, std::string (32, '0')});
+        save_record ({never_synced, std::string (32, '0'), {}});
 }
 
 Sync::FetchResult
@@ -200,26 +218,63 @@ Sync::fetch ()
             fs::rename (*result.history_file, m_local);
         throw fs::filesystem_error {"cannot replace", m_local, error};
     }
-    save_record ({version.id, md5});
+    save_record ({version.id, md5, {}});
     return result;
 }
 
 std::function<void()>
-Sync::prepare_push ()
+Sync::prepare_push (bool replace)
 {
+    m_conflict.reset ();
+
     /* Upload a copy, because the user may save again while the upload is running. */
     auto temp = std::make_shared<TempFile> (m_local, ".cloud-upload");
     fs::copy_file (m_local, temp->path ());
 
-    return [this, temp]
+    return [this, temp, replace]
     {
         auto md5 = file_md5 (temp->path ());
-        if (m_store.current (m_name))
-            m_store.archive (m_name, history_name ());
-        auto version = m_store.upload (m_name, temp->path ());
-        check_transfer (version, md5, "The upload");
-        save_record ({version.id, md5});
+        auto cloud = m_store.current (m_name);
+        if (cloud && cloud->md5 == md5)
+        {
+            save_record ({cloud->id, md5, {}});
+            return;
+        }
+
+        auto record = load_record ().value_or (Record {never_synced, std::string (32, '0'), {}});
+        if (cloud && is_our_upload (*cloud, record))
+            record = {cloud->id, cloud->md5, {}};
+        if (cloud && cloud->id != record.cloud_id && !replace)
+        {
+            m_conflict = cloud;
+            throw StoreError {StoreError::Kind::changed, "The file in the store has changed"};
+        }
+
+        try
+        {
+            if (cloud)
+                m_store.archive (m_name, history_name (), cloud->id);
+            record.sending = md5;
+            save_record (record);
+            auto version = m_store.upload (m_name, temp->path (),
+                                           cloud ? std::optional {cloud->id} : std::nullopt);
+            check_transfer (version, md5, "The upload");
+            save_record ({version.id, md5, {}});
+        }
+        catch (const StoreError& error)
+        {
+            if (error.kind () == StoreError::Kind::changed)
+                m_conflict = m_store.current (m_name);
+            throw;
+        }
     };
+}
+
+void
+Sync::prefer_cloud () const
+{
+    auto record = load_record ();
+    save_record ({superseded, record ? record->local_md5 : std::string (32, '0'), {}});
 }
 
 } // namespace gnc::cloud

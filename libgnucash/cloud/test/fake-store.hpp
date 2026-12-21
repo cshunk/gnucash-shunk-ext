@@ -22,6 +22,7 @@
 #define GNC_CLOUD_FAKE_STORE_HPP
 
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <string>
 
@@ -54,28 +55,37 @@ public:
         return adjust (result);
     }
 
-    void archive (const std::string& name, const std::string& history_name) override
+    void archive (const std::string& name, const std::string& history_name,
+                  const std::string& expected) override
     {
         request ();
-        FolderStore::archive (name, history_name);
+        FolderStore::archive (name, history_name, expected);
     }
 
-    Version upload (const std::string& name, const std::filesystem::path& source) override
+    Version upload (const std::string& name, const std::filesystem::path& source,
+                    const std::optional<std::string>& expected) override
     {
         request ();
+        if (before_upload)
+            before_upload ();
         if (hold.valid ())
             hold.wait ();
         if (fail_upload)
             throw StoreError {StoreError::Kind::failed, "upload failed"};
         ++uploads;
-        return adjust (FolderStore::upload (name, source));
+        auto result = adjust (FolderStore::upload (name, source, expected));
+        if (lose_answer)
+            throw StoreError {StoreError::Kind::unreachable, "no answer"};
+        return result;
     }
 
     bool offline {};                ///< Every request fails.
     bool fail_upload {};            ///< Uploads fail, but everything else works.
+    bool lose_answer {};            ///< Uploads work, but the answer never arrives.
     bool damage_download {};        ///< Downloads lose their last byte.
     bool no_checksums {};           ///< Versions have no checksum.
     std::shared_future<void> hold;  ///< If set, uploads wait for it.
+    std::function<void()> before_upload;    ///< Called just before each upload.
     int requests {};
     int uploads {};
 

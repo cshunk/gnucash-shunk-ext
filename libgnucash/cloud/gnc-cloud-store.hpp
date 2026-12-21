@@ -49,6 +49,7 @@ public:
         unreachable,    ///< No network, or the service is not answering.
         not_signed_in,  ///< The user has to sign in (again).
         failed,         ///< The store refused the request, or gave a wrong answer.
+        changed,        ///< The store's version isn't the one that was to be replaced.
     };
 
     StoreError (Kind kind, const std::string& message)
@@ -79,12 +80,19 @@ public:
     virtual Version download (const std::string& name, const std::filesystem::path& dest) = 0;
 
     /** Copy the file's current version into the history folder as history_name. It must never replace
-     *  another file there: if the name is taken, the store changes it. */
-    virtual void archive (const std::string& name, const std::string& history_name) = 0;
+     *  another file there: if the name is taken, the store changes it.
+     *
+     *  @param expected The id of the version to copy. If it isn't current, throw Kind::changed. */
+    virtual void archive (const std::string& name, const std::string& history_name,
+                          const std::string& expected) = 0;
 
     /** Make source's content the file's current version, and return that version. If this fails, the
-     *  previous version must still be current. */
-    virtual Version upload (const std::string& name, const std::filesystem::path& source) = 0;
+     *  previous version must still be current.
+     *
+     *  @param expected The id of the version to replace, or nullopt if there must be none. If that
+     *  isn't so, throw Kind::changed. */
+    virtual Version upload (const std::string& name, const std::filesystem::path& source,
+                            const std::optional<std::string>& expected) = 0;
 };
 
 } // namespace gnc::cloud

@@ -40,6 +40,7 @@
 #include "gnc-cloud-sync.hpp"
 #include "gnc-cloud-uploader.hpp"
 #include "gnc-file-cloud.h"
+#include "gnc-file.h"
 #include "gnc-filepath-utils.h"
 #include "gnc-gui-query.h"
 #include "gnc-hooks.h"
@@ -64,7 +65,14 @@ static guint s_timer = 0;
 static gboolean s_auto_save = FALSE;
 /* Set while a dialog waits for the upload, and deals with the result itself. */
 static bool s_waiting = false;
-static GtkWidget *s_failure_dialog = nullptr;
+/* Tells the user about a failure or a conflict, without stopping other work. */
+static GtkWidget *s_notice = nullptr;
+
+/* The answers about a conflict. */
+constexpr int keep_cloud = 1;
+constexpr int keep_local = 2;
+
+static void uploader_changed ();
 
 static Uploader::TimePoint
 now ()
@@ -181,24 +189,140 @@ show_status (const char *message)
         gtk_statusbar_push (statusbar, context, message);
 }
 
-/* Tell the user without interrupting, because this can happen at any time. */
+static void
+close_notice ()
+{
+    if (s_notice)
+        gtk_widget_destroy (s_notice);
+}
+
+/* Show a dialog without waiting for the answer, because this can happen at any time. */
+static void
+show_notice (GtkWidget *dialog, GCallback response)
+{
+    close_notice ();
+    s_notice = dialog;
+    g_signal_connect (dialog, "response", response, nullptr);
+    g_signal_connect (dialog, "destroy", G_CALLBACK (gtk_widget_destroyed), &s_notice);
+    gtk_widget_show (dialog);
+}
+
 static void
 show_failure (const std::string& reason)
 {
-    if (s_failure_dialog)
-        gtk_widget_destroy (s_failure_dialog);
-    s_failure_dialog =
+    auto dialog =
         gtk_message_dialog_new (gnc_ui_get_main_window (nullptr), GTK_DIALOG_DESTROY_WITH_PARENT,
                                 GTK_MESSAGE_WARNING, GTK_BUTTONS_CLOSE,
                                 "%s", _("The file couldn't be saved to the cloud."));
     gtk_message_dialog_format_secondary_text
-        (GTK_MESSAGE_DIALOG (s_failure_dialog),
+        (GTK_MESSAGE_DIALOG (dialog),
          _("Your changes are safe on this computer. Save again to try again.\n\n%s"),
          reason.c_str ());
-    g_signal_connect (s_failure_dialog, "response", G_CALLBACK (gtk_widget_destroy), nullptr);
-    g_signal_connect (s_failure_dialog, "destroy", G_CALLBACK (gtk_widget_destroyed),
-                      &s_failure_dialog);
-    gtk_widget_show (s_failure_dialog);
+    show_notice (dialog, G_CALLBACK (gtk_widget_destroy));
+}
+
+static std::string
+time_text (std::time_t time)
+{
+    std::unique_ptr<GDateTime, decltype (&g_date_time_unref)>
+        date {g_date_time_new_from_unix_local (time), g_date_time_unref};
+    std::unique_ptr<char, decltype (&g_free)>
+        text {date ? g_date_time_format (date.get (), "%x %X") : nullptr, g_free};
+    return text ? text.get () : "?";
+}
+
+/* Ask which version to keep, after an upload found that the store's version has other changes. */
+static GtkWidget *
+conflict_dialog (GtkWindow *parent, GtkDialogFlags flags, const char *more)
+{
+    auto dialog = gtk_message_dialog_new (parent, flags, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s",
+                                          _("Which version of this file do you want to keep?"));
+    std::string text = _("The version in the cloud was changed by another computer, and this one "
+                         "doesn't have those changes. So yours is saved on this computer, but not in "
+                         "the cloud.");
+    if (const auto& cloud = s_uploader->conflict ())
+    {
+        std::error_code error;
+        auto path = from_utf8 (s_path);
+        std::unique_ptr<char, decltype (&g_free)>
+            times {g_strdup_printf (_("In the cloud: saved %s\nOn this computer: saved %s"),
+                                    time_text (cloud->modified).c_str (),
+                                    fs::exists (path, error)
+                                        ? time_text (file_modified (path)).c_str () : "?"), g_free};
+        text += std::string {"\n\n"} + times.get ();
+    }
+    text += std::string {"\n\n"} + _("The one that you don't keep goes into a \"history\" folder.");
+    if (more)
+        text += std::string {" "} + more;
+    gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (dialog), "%s", text.c_str ());
+    return dialog;
+}
+
+static void
+add_conflict_choices (GtkWidget *dialog)
+{
+    gtk_dialog_add_buttons (GTK_DIALOG (dialog), _("Keep the _Cloud Version"), keep_cloud,
+                            _("Keep _This Computer's Version"), keep_local, nullptr);
+}
+
+/* Open the store's version in place of the one that is open. */
+static void
+switch_to_cloud_version ()
+{
+    auto parent = gnc_ui_get_main_window (nullptr);
+    if (!gnc_main_window_all_finish_pending ())
+        return;
+
+    /* Save anything new, so that it goes into the history folder with the rest. It isn't for the
+     * store, so treat it like an auto-save. */
+    auto session = gnc_get_current_session ();
+    if (qof_book_session_not_saved (qof_session_get_book (session)))
+    {
+        s_auto_save = TRUE;
+        gnc_file_save (parent);
+        s_auto_save = FALSE;
+        if (!s_uploader || session != gnc_get_current_session () ||
+            qof_book_session_not_saved (qof_session_get_book (session)))
+            return;
+    }
+    try
+    {
+        s_uploader->prefer_cloud ();
+    }
+    catch (const std::exception& error)
+    {
+        show_failure (error.what ());
+        return;
+    }
+    std::string url = qof_session_get_url (session);
+    gnc_file_cloud_forget ();
+    /* This gets the newer version, and tells the user where the other one is. */
+    gnc_file_open_file (parent, url.c_str (), FALSE);
+}
+
+static void
+conflict_response (GtkWidget *dialog, int response, gpointer)
+{
+    gtk_widget_destroy (dialog);
+    if (!s_uploader || s_waiting)
+        return;
+    if (response == keep_cloud)
+        switch_to_cloud_version ();
+    else if (response == keep_local)
+    {
+        s_uploader->upload_now (now (), true);
+        uploader_changed ();
+    }
+}
+
+static void
+show_conflict ()
+{
+    auto dialog = conflict_dialog (gnc_ui_get_main_window (nullptr),
+                                   GTK_DIALOG_DESTROY_WITH_PARENT, nullptr);
+    gtk_dialog_add_button (GTK_DIALOG (dialog), _("Decide _Later"), GTK_RESPONSE_CLOSE);
+    add_conflict_choices (dialog);
+    show_notice (dialog, G_CALLBACK (conflict_response));
 }
 
 /* Do whatever is due, and show what happened. */
@@ -212,6 +336,8 @@ poll_uploader ()
     case Event::none:
         return;
     case Event::started:
+        /* Whatever it was about is being tried again. */
+        close_notice ();
         show_status (_("Saving to the cloud…"));
         break;
     case Event::finished:
@@ -221,6 +347,10 @@ poll_uploader ()
         PWARN ("Cloud save failed: %s", s_uploader->error ().c_str ());
         show_status (_("Not saved to the cloud."));
         show_failure (s_uploader->error ());
+        break;
+    case Event::conflict:
+        show_status (_("Not saved to the cloud."));
+        show_conflict ();
         break;
     }
     gnc_main_window_update_all_titles ();
@@ -301,6 +431,7 @@ gnc_file_cloud_forget (void)
     if (s_timer)
         g_source_remove (s_timer);
     s_timer = 0;
+    close_notice ();
     s_uploader.reset ();
     s_path.clear ();
 }
@@ -396,7 +527,8 @@ finish_upload (GtkWindow *parent, std::string& reason)
     bool failed = false;
     wait_until (parent, _("Saving to the cloud…"), [&failed]
     {
-        if (s_uploader->poll (now ()) == Event::failed)
+        auto event = s_uploader->poll (now ());
+        if (event == Event::failed || event == Event::conflict)
             failed = true;
         return failed || !s_uploader->in_progress (now ());
     });
@@ -405,14 +537,55 @@ finish_upload (GtkWindow *parent, std::string& reason)
     return !s_uploader->pending ();
 }
 
+/* Ask about a conflict when leaving the file. Returns the answer, or GTK_RESPONSE_CANCEL. */
+static int
+query_conflict (GtkWindow *parent, bool can_cancel)
+{
+    auto dialog = conflict_dialog (parent, GTK_DIALOG_MODAL,
+                                   _("If you keep the cloud version, you get it the next time you "
+                                     "open this file here."));
+    if (can_cancel)
+        gtk_dialog_add_button (GTK_DIALOG (dialog), _("_Cancel"), GTK_RESPONSE_CANCEL);
+    add_conflict_choices (dialog);
+    auto response = gtk_dialog_run (GTK_DIALOG (dialog));
+    gtk_widget_destroy (dialog);
+    if (response == keep_cloud || response == keep_local)
+        return response;
+    /* Opening the file again would choose the cloud version anyway. */
+    return can_cancel ? GTK_RESPONSE_CANCEL : keep_cloud;
+}
+
 gboolean
 gnc_file_cloud_query_upload (GtkWindow *parent, gboolean can_cancel)
 {
     std::string reason;
+    close_notice ();
     while (gnc_file_cloud_is_pending ())
     {
         if (s_uploader->in_progress (now ()) && finish_upload (parent, reason))
             break;
+
+        if (s_uploader->in_conflict ())
+        {
+            auto choice = query_conflict (parent, can_cancel);
+            if (choice == keep_local)
+            {
+                s_uploader->upload_now (now (), true);
+                continue;
+            }
+            if (choice != keep_cloud)
+                return FALSE;
+            try
+            {
+                s_uploader->prefer_cloud ();
+            }
+            catch (const std::exception& error)
+            {
+                /* Without this note, the file's times decide which version is used. */
+                PWARN ("Cannot record the choice: %s", error.what ());
+            }
+            return TRUE;
+        }
 
         auto dialog = gtk_message_dialog_new (parent, GTK_DIALOG_MODAL,
                                               reason.empty () ? GTK_MESSAGE_QUESTION

@@ -59,6 +59,13 @@ Uploader::fail (const char* message)
 }
 
 void
+Uploader::prefer_cloud ()
+{
+    m_sync.prefer_cloud ();
+    m_schedule.clear ();
+}
+
+void
 Uploader::opened (TimePoint now)
 {
     /* Just looking at a file that isn't in the store shouldn't put it there. */
@@ -102,6 +109,15 @@ Uploader::poll (TimePoint now)
         {
             m_transfer.get ();
         }
+        catch (const StoreError& error)
+        {
+            if (error.kind () != StoreError::Kind::changed)
+                return fail (error.what ());
+            fail (error.what ());
+            m_schedule.clear ();
+            m_in_conflict = true;
+            return Event::conflict;
+        }
         catch (const std::exception& error)
         {
             return fail (error.what ());
@@ -116,12 +132,14 @@ Uploader::poll (TimePoint now)
         return Event::none;
 
     m_schedule.clear ();
+    m_in_conflict = false;
+    auto replace = std::exchange (m_replace, false);
     update_pending ();
     if (!m_pending)
         return Event::finished;
     try
     {
-        m_transfer = std::async (std::launch::async, m_sync.prepare_push ());
+        m_transfer = std::async (std::launch::async, m_sync.prepare_push (replace));
     }
     catch (const std::exception& error)
     {

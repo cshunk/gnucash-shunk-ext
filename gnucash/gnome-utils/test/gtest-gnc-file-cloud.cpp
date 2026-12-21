@@ -62,6 +62,10 @@ namespace
 constexpr int open_anyway = 2;
 constexpr int open_read_only = 4;
 
+/* The answers about a conflict in gnc-file-cloud.cpp. */
+constexpr int keep_cloud = 1;
+constexpr int keep_local = 2;
+
 /* Answers each dialog in turn, and keeps what it said. */
 class Answers
 {
@@ -77,7 +81,8 @@ private:
     static bool has_buttons (GtkDialog *dialog)
     {
         for (auto response : std::initializer_list<int>
-                 {GTK_RESPONSE_OK, GTK_RESPONSE_CANCEL, GTK_RESPONSE_CLOSE, GTK_RESPONSE_YES, open_anyway})
+                 {GTK_RESPONSE_OK, GTK_RESPONSE_CANCEL, GTK_RESPONSE_CLOSE, GTK_RESPONSE_YES, open_anyway,
+                  keep_cloud})
             if (gtk_dialog_get_widget_for_response (dialog, response))
                 return true;
         return false;
@@ -92,6 +97,7 @@ private:
         {
             auto widget = GTK_WIDGET (node->data);
             if (GTK_IS_MESSAGE_DIALOG (widget) && gtk_widget_get_visible (widget) &&
+                !g_object_get_data (G_OBJECT (widget), "answered") &&
                 has_buttons (GTK_DIALOG (widget)))
                 found = widget;
         }
@@ -111,7 +117,17 @@ private:
             answer = self->next.front ();
             self->next.pop_front ();
         }
-        gtk_dialog_response (GTK_DIALOG (found), answer);
+        /* Answer from elsewhere, because this can't be called again until it returns, and the answer
+         * may lead to another dialog. */
+        g_object_set_data (G_OBJECT (found), "answered", GINT_TO_POINTER (TRUE));
+        g_object_set_data (G_OBJECT (found), "answer", GINT_TO_POINTER (answer));
+        g_idle_add ([] (gpointer dialog) -> gboolean
+        {
+            auto answer = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (dialog), "answer"));
+            gtk_dialog_response (GTK_DIALOG (dialog), answer);
+            g_object_unref (dialog);
+            return G_SOURCE_REMOVE;
+        }, g_object_ref (found));
         return G_SOURCE_CONTINUE;
     }
 
@@ -408,6 +424,105 @@ TEST_F (FileCloud, a_failed_cloud_save_keeps_the_local_one_and_can_be_retried)
     answers.next = {GTK_RESPONSE_YES};
     EXPECT_TRUE (gnc_file_query_save (nullptr, TRUE));
     EXPECT_EQ (read (cloud_file), read (local));
+}
+
+/* The other computer changes the cloud copy while the file is open and changed here. */
+class FileCloudConflict : public FileCloud
+{
+protected:
+    void SetUp () override
+    {
+        FileCloud::SetUp ();
+        if (IsSkipped ())
+            return;
+        open_synced ();
+        write_book (cloud_file, "Other");
+        add_account (gnc_get_current_book (), "Mine");
+    }
+
+    bool asked (size_t dialogs) { return run_until ([&] { return answers.texts.size () >= dialogs; }); }
+};
+
+TEST_F (FileCloudConflict, this_computers_version_can_be_kept)
+{
+    auto others = read (cloud_file);
+    answers.next = {keep_local};
+    gnc_file_save (nullptr);
+    ASSERT_TRUE (uploaded ());
+    EXPECT_EQ (read (cloud_file), read (local));
+    EXPECT_EQ (read (fs::directory_iterator {cloud / "history"}->path ()), others);
+    EXPECT_EQ (answers.texts.size (), 1u);
+}
+
+TEST_F (FileCloudConflict, the_cloud_version_can_be_kept)
+{
+    auto others = read (cloud_file);
+    answers.next = {keep_cloud, GTK_RESPONSE_OK};
+    gnc_file_save (nullptr);
+    /* Asked, then told where the other version is. */
+    ASSERT_TRUE (asked (2));
+    ASSERT_TRUE (run_until ([] { return has_account ("Other"); }));
+    EXPECT_FALSE (has_account ("Mine"));
+    EXPECT_FALSE (gnc_file_cloud_is_pending ());
+    EXPECT_EQ (read (cloud_file), others);
+    EXPECT_EQ (count (cloud / "history"), 0);
+    EXPECT_EQ (count (root / "local" / "history"), 1);
+}
+
+TEST_F (FileCloudConflict, unsaved_changes_go_into_history_with_the_rest)
+{
+    answers.next = {GTK_RESPONSE_CLOSE};
+    gnc_file_save (nullptr);
+    ASSERT_TRUE (asked (1));
+    add_account (gnc_get_current_book (), "Later");
+
+    /* Saving again asks again. By then there is something newer still. */
+    answers.next = {keep_cloud, GTK_RESPONSE_OK};
+    gnc_file_cloud_save_now ();
+    ASSERT_TRUE (asked (3));
+    ASSERT_TRUE (run_until ([] { return has_account ("Other"); }));
+    gnc_file_quit ();
+
+    auto old = fs::directory_iterator {root / "local" / "history"}->path ();
+    g_unsetenv ("GNC_CLOUD_TEST_FOLDER");
+    ASSERT_TRUE (gnc_file_open_file (nullptr, to_utf8 (old).c_str (), FALSE));
+    EXPECT_TRUE (has_account ("Mine"));
+    EXPECT_TRUE (has_account ("Later"));
+}
+
+TEST_F (FileCloudConflict, nothing_is_uploaded_until_the_user_decides)
+{
+    auto others = read (cloud_file);
+    answers.next = {GTK_RESPONSE_CLOSE};
+    gnc_file_save (nullptr);
+    ASSERT_TRUE (asked (1));
+    EXPECT_TRUE (gnc_file_cloud_is_pending ());
+    EXPECT_EQ (read (cloud_file), others);
+
+    /* Leaving asks which one to keep, not just whether to save. */
+    answers.next = {GTK_RESPONSE_CANCEL};
+    EXPECT_FALSE (gnc_file_query_save (nullptr, TRUE));
+    EXPECT_EQ (answers.texts.size (), 2u);
+    EXPECT_NE (answers.texts[1].find ("Which version"), std::string::npos);
+
+    answers.next = {keep_local};
+    EXPECT_TRUE (gnc_file_query_save (nullptr, TRUE));
+    EXPECT_FALSE (gnc_file_cloud_is_pending ());
+    EXPECT_EQ (read (cloud_file), read (local));
+}
+
+TEST_F (FileCloudConflict, leaving_with_the_cloud_version_gets_it_next_time)
+{
+    answers.next = {keep_cloud};
+    gnc_file_save (nullptr);
+    EXPECT_TRUE (gnc_file_query_save (nullptr, TRUE));
+    EXPECT_EQ (answers.texts.size (), 1u);
+    gnc_file_quit ();
+
+    answers.next = {GTK_RESPONSE_OK};
+    ASSERT_TRUE (open ());
+    EXPECT_TRUE (has_account ("Other"));
+    EXPECT_EQ (count (root / "local" / "history"), 1);
 }
 
 TEST_F (FileCloud, save_as_asks_about_the_old_file_and_uploads_the_new_one)

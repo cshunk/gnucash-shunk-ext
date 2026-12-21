@@ -39,11 +39,14 @@ public:
     std::string identity () const override;
     std::optional<Version> current (const std::string& name) override;
     Version download (const std::string& name, const std::filesystem::path& dest) override;
-    void archive (const std::string& name, const std::string& history_name) override;
-    Version upload (const std::string& name, const std::filesystem::path& source) override;
+    void archive (const std::string& name, const std::string& history_name,
+                  const std::string& expected) override;
+    Version upload (const std::string& name, const std::filesystem::path& source,
+                    const std::optional<std::string>& expected) override;
 
 private:
     void check_reachable () const;
+    void check_current (const std::string& name, const std::optional<std::string>& expected) const;
     std::filesystem::path m_folder;
 };
 

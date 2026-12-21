@@ -319,6 +319,130 @@ TEST_F (CloudSync, no_temporary_files_are_left)
         EXPECT_EQ (contents (folder).size (), 1u) << folder;
 }
 
+/* Both computers have changed the file since they were last in step. */
+class CloudConflict : public CloudSync
+{
+protected:
+    void SetUp () override
+    {
+        write (desktop_file, "one");
+        desktop.push ();
+        laptop.fetch ();
+        write (laptop_file, "from laptop");
+        laptop.push ();
+        write (desktop_file, "from desktop");
+    }
+
+    static StoreError::Kind failure (const std::function<void()>& action)
+    {
+        try
+        {
+            action ();
+        }
+        catch (const StoreError& error)
+        {
+            return error.kind ();
+        }
+        ADD_FAILURE () << "expected an error";
+        return StoreError::Kind::failed;
+    }
+
+    fs::path cloud_history {root / "cloud" / "history"};
+};
+
+TEST_F (CloudConflict, the_other_computers_changes_are_not_replaced)
+{
+    EXPECT_EQ (failure ([this] { desktop.push (); }), StoreError::Kind::changed);
+    EXPECT_EQ (read (cloud_file), "from laptop");
+    EXPECT_EQ (contents (cloud_history), Texts {"one"});
+    EXPECT_TRUE (desktop.has_pending_changes ());
+    ASSERT_TRUE (desktop.conflict ());
+    EXPECT_EQ (desktop.conflict ()->id, store.current (to_utf8 (name))->id);
+}
+
+TEST_F (CloudConflict, they_are_replaced_and_archived_if_the_user_says_so)
+{
+    desktop.push (true);
+    EXPECT_FALSE (desktop.conflict ());
+    EXPECT_EQ (read (cloud_file), "from desktop");
+    EXPECT_EQ (contents (cloud_history), (Texts {"one", "from laptop"}));
+    EXPECT_FALSE (desktop.has_pending_changes ());
+    EXPECT_TRUE (laptop.cloud_is_newer ());
+}
+
+TEST_F (CloudConflict, the_same_changes_on_both_are_no_conflict)
+{
+    write (desktop_file, "from laptop");
+    desktop.push ();
+    EXPECT_FALSE (desktop.has_pending_changes ());
+    EXPECT_EQ (contents (cloud_history), Texts {"one"});
+}
+
+TEST_F (CloudConflict, a_change_during_the_upload_is_noticed)
+{
+    desktop.push (true);
+    write (desktop_file, "again");
+    store.before_upload = [this] { write (cloud_file, "slipped in"); };
+    EXPECT_EQ (failure ([this] { desktop.push (); }), StoreError::Kind::changed);
+    EXPECT_EQ (read (cloud_file), "slipped in");
+    EXPECT_TRUE (desktop.conflict ());
+    EXPECT_TRUE (desktop.cloud_is_newer ());
+}
+
+TEST_F (CloudSync, a_new_file_does_not_replace_another_of_the_same_name)
+{
+    write (cloud_file, "cloud");
+    make_older (cloud_file);
+    write (desktop_file, "local");
+    ASSERT_FALSE (desktop.cloud_is_newer ());
+    EXPECT_THROW (desktop.push (), StoreError);
+    EXPECT_EQ (read (cloud_file), "cloud");
+
+    /* The user's choice counts even though the local file is later. */
+    desktop.prefer_cloud ();
+    EXPECT_TRUE (desktop.cloud_is_newer ());
+    EXPECT_TRUE (desktop.fetch ().had_pending_changes);
+    EXPECT_EQ (read (desktop_file), "cloud");
+}
+
+TEST_F (CloudSync, a_file_deleted_from_the_cloud_is_uploaded_again)
+{
+    write (desktop_file, "one");
+    desktop.push ();
+    fs::remove (cloud_file);
+    write (desktop_file, "two");
+    desktop.push ();
+    EXPECT_EQ (read (cloud_file), "two");
+}
+
+TEST_F (CloudSync, an_upload_whose_answer_was_lost_is_not_a_conflict)
+{
+    write (desktop_file, "one");
+    desktop.push ();
+    write (desktop_file, "two");
+    store.lose_answer = true;
+    EXPECT_THROW (desktop.push (), StoreError);
+    EXPECT_EQ (read (cloud_file), "two");
+    EXPECT_TRUE (desktop.has_pending_changes ());
+
+    /* Edited again before the next attempt. */
+    store.lose_answer = false;
+    write (desktop_file, "three");
+    desktop.push ();
+    EXPECT_EQ (read (cloud_file), "three");
+    EXPECT_FALSE (desktop.has_pending_changes ());
+}
+
+TEST_F (CloudSync, an_upload_whose_answer_was_lost_does_not_replace_later_changes)
+{
+    write (desktop_file, "one");
+    store.lose_answer = true;
+    EXPECT_THROW (desktop.push (), StoreError);
+    write (desktop_file, "two");
+    EXPECT_FALSE (desktop.cloud_is_newer ());
+    EXPECT_TRUE (desktop.has_pending_changes ());
+}
+
 TEST (UploadSchedule, auto_saves_wait_thirty_minutes_from_the_first)
 {
     UploadSchedule schedule;
@@ -509,6 +633,36 @@ TEST_F (CloudUploader, saving_the_same_content_uploads_nothing)
     EXPECT_EQ (uploader->poll (start), Event::finished);
     EXPECT_FALSE (uploader->pending ());
     EXPECT_EQ (fake->uploads, 0);
+}
+
+TEST_F (CloudUploader, a_conflict_waits_for_the_users_choice)
+{
+    write (desktop_file, "one");
+    desktop.push ();
+    write (cloud_file, "from elsewhere");
+    write (desktop_file, "two");
+    auto uploader = open_file ();
+    uploader->upload_now (start);
+    ASSERT_EQ (uploader->poll (start), Event::started);
+    EXPECT_EQ (wait (*uploader, start), Event::conflict);
+    EXPECT_TRUE (uploader->in_conflict ());
+    EXPECT_TRUE (uploader->conflict ());
+    EXPECT_TRUE (uploader->pending ());
+    EXPECT_FALSE (uploader->active ());
+    EXPECT_EQ (fake->uploads, 0);
+
+    /* Choosing to replace it counts only once. */
+    uploader->upload_now (start, true);
+    ASSERT_EQ (uploader->poll (start), Event::started);
+    EXPECT_EQ (wait (*uploader, start), Event::finished);
+    EXPECT_FALSE (uploader->in_conflict ());
+    EXPECT_EQ (read (cloud_file), "two");
+
+    write (cloud_file, "from elsewhere again");
+    write (desktop_file, "three");
+    uploader->saved (false, start);
+    ASSERT_EQ (uploader->poll (start), Event::started);
+    EXPECT_EQ (wait (*uploader, start), Event::conflict);
 }
 
 TEST (FolderStore, is_unreachable_while_the_folder_is_missing)

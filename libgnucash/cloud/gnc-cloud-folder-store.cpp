@@ -47,6 +47,15 @@ FolderStore::check_reachable () const
                           "The folder " + to_utf8 (m_folder) + " does not exist"};
 }
 
+void
+FolderStore::check_current (const std::string& name, const std::optional<std::string>& expected) const
+{
+    auto path = m_folder / from_utf8 (name);
+    auto id = fs::exists (path) ? std::optional {version (path).id} : std::nullopt;
+    if (id != expected)
+        throw StoreError {StoreError::Kind::changed, "The file in the store has changed"};
+}
+
 std::string
 FolderStore::identity () const
 {
@@ -75,18 +84,22 @@ FolderStore::download (const std::string& name, const fs::path& dest)
 }
 
 void
-FolderStore::archive (const std::string& name, const std::string& history_name)
+FolderStore::archive (const std::string& name, const std::string& history_name,
+                      const std::string& expected)
 {
     check_reachable ();
+    check_current (name, expected);
     fs::create_directories (m_folder / "history");
     fs::copy_file (m_folder / from_utf8 (name),
                    unused_path (m_folder / "history" / from_utf8 (history_name)));
 }
 
 Version
-FolderStore::upload (const std::string& name, const fs::path& source)
+FolderStore::upload (const std::string& name, const fs::path& source,
+                     const std::optional<std::string>& expected)
 {
     check_reachable ();
+    check_current (name, expected);
     auto path = m_folder / from_utf8 (name);
     auto incoming = path;
     incoming += ".incoming";
