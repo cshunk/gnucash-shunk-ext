@@ -22,11 +22,20 @@
  *
  * One test signs in with Google for real, in the browser, if GNC_GOOGLE_TEST_CLIENT_ID and
  * GNC_GOOGLE_TEST_CLIENT_SECRET name a Google client of the desktop type. It reports nothing about the
- * account, and ends the sign-in afterwards. */
+ * account, and ends the sign-in afterwards.
+ *
+ * Another goes on to use a real S3 bucket through an AWS role, if GNC_S3_TEST_BUCKET, GNC_S3_TEST_ROLE and
+ * GNC_S3_TEST_REGION are also set. It writes only in the bucket's folder "gnucash-check": the made-up file
+ * check.gnucash, replaced each time, and one copy of it in that folder's history per run. It never
+ * deletes, so it also works where the role isn't allowed to. */
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <future>
 #include <map>
 #include <memory>
@@ -39,6 +48,7 @@
 #include "gnc-cloud-google.hpp"
 #include "gnc-cloud-google-auth.hpp"
 #include "gnc-cloud-http.hpp"
+#include "gnc-cloud-s3-store.hpp"
 
 using namespace gnc::cloud;
 using namespace std::chrono_literals;
@@ -473,4 +483,80 @@ TEST (CloudGoogleReal, signs_in_with_google_in_the_browser)
     EXPECT_GT (renewed.expires, std::chrono::system_clock::now () + 30min);
     revoke_google (client, tokens.refresh_token);
     EXPECT_EQ (failure ([&] { refresh_google (client, tokens.refresh_token); }).first, Kind::not_signed_in);
+}
+
+TEST (CloudGoogleReal, uses_a_real_bucket_through_the_role)
+{
+    auto id = g_getenv ("GNC_GOOGLE_TEST_CLIENT_ID"), secret = g_getenv ("GNC_GOOGLE_TEST_CLIENT_SECRET");
+    auto bucket = g_getenv ("GNC_S3_TEST_BUCKET"), role = g_getenv ("GNC_S3_TEST_ROLE"),
+        region = g_getenv ("GNC_S3_TEST_REGION");
+    if (!id || !secret || !bucket || !role || !region)
+        GTEST_SKIP () << "No Google client and bucket to use";
+
+    // The sign-in is kept only in memory, and ended at the end.
+    auto saved_text = std::make_shared<std::optional<std::string>> ();
+    SavedSignIn saved {[=] { return *saved_text; }, [=] (const std::string& text) { *saved_text = text; },
+                       [=] { saved_text->reset (); }};
+    auto auth = std::make_shared<GoogleAuth> (GoogleAuth::Settings {{id, secret}, role, sts_url (region)},
+                                              saved);
+    BrowserSignIn sign_in {auth->settings ().client};
+    ASSERT_TRUE (g_app_info_launch_default_for_uri (sign_in.url ().c_str (), nullptr, nullptr));
+    auth->signed_in (sign_in.finish (180s));
+    struct SignOut
+    {
+        std::shared_ptr<GoogleAuth> auth;
+        ~SignOut () { auth->sign_out (); }
+    } sign_out {auth};
+
+    auto credentials = auth->credentials ();
+    EXPECT_FALSE (credentials.session_token.empty ());
+    std::cout << "AWS accepted the Google sign-in for the role.\n";
+
+    S3Store store {{"https://s3." + std::string {region} + ".amazonaws.com", region, bucket, "gnucash-check"},
+                   [auth] { return auth->credentials (); }};
+    auto dir = std::filesystem::temp_directory_path () / ("gnc-cloud-real-" + std::to_string (::time (nullptr)));
+    std::filesystem::create_directories (dir);
+    struct RemoveDir
+    {
+        std::filesystem::path dir;
+        ~RemoveDir () { std::error_code ec; std::filesystem::remove_all (dir, ec); }
+    } remove_dir {dir};
+
+    auto now = std::to_string (::time (nullptr));
+    auto content = "Made-up content for GnuCash's check of the store, written at " + now + "\n";
+    std::ofstream (dir / "out", std::ios::binary) << content;
+
+    const std::string name {"check.gnucash"};
+    auto before = store.current (name);
+    if (before)
+        store.archive (name, "check-" + now + ".gnucash", before->id);
+    auto written = store.upload (name, dir / "out",
+                                 before ? std::optional<std::string> {before->id} : std::nullopt);
+    EXPECT_NE (written.id, before ? before->id : "");
+
+    auto current = store.current (name);
+    ASSERT_TRUE (current);
+    EXPECT_EQ (current->id, written.id);
+    auto read = store.download (name, dir / "in");
+    EXPECT_EQ (read.id, written.id);
+    std::ifstream in (dir / "in", std::ios::binary);
+    std::stringstream back;
+    back << in.rdbuf ();
+    EXPECT_EQ (back.str (), content);
+
+    /* Someone else's version must not be replaced. The content differs: S3 refuses the same content too,
+     * but the store then takes it for its own upload, whose answer was lost. */
+    std::ofstream (dir / "other", std::ios::binary) << "Other made-up content\n";
+    auto [kind, message] = failure ([&] { store.upload (name, dir / "other", std::string {"\"not-it\""}); });
+    EXPECT_EQ (kind, Kind::changed) << message;
+    EXPECT_EQ (store.current (name)->id, written.id);
+
+    auto files = store.list ();
+    auto found = std::find_if (files.begin (), files.end (), [&] (auto& f) { return f.name == name; });
+    ASSERT_NE (found, files.end ());
+    EXPECT_EQ (found->size, content.size ());
+    for (auto& f : files)
+        EXPECT_EQ (f.name.find ("history"), std::string::npos) << f.name;
+    std::cout << "Wrote, read, listed and refused a stale write in the bucket's gnucash-check folder ("
+              << files.size () << " file(s) there).\n";
 }
