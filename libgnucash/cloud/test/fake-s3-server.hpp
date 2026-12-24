@@ -60,6 +60,9 @@ public:
 
     FakeS3Server ()
     {
+        /* Its own main context, so that it never takes the one that GTK's dialogs need. */
+        m_context = g_main_context_new ();
+        g_main_context_push_thread_default (m_context);
         m_service = g_threaded_socket_service_new (4);
         auto address = g_inet_socket_address_new_from_string ("127.0.0.1", 0);
         GSocketAddress *actual = nullptr;
@@ -69,12 +72,17 @@ public:
         g_object_unref (address);
         g_object_unref (actual);
         g_signal_connect (m_service, "run", G_CALLBACK (run), this);
+        g_socket_service_start (m_service);
+        g_main_context_pop_thread_default (m_context);
 
-        /* The service accepts connections in this context, so it needs a thread to run it. */
-        m_loop = g_main_loop_new (nullptr, FALSE);
+        /* The service accepts connections in that context, so it needs a thread to run it. */
+        m_loop = g_main_loop_new (m_context, FALSE);
         m_thread = g_thread_new ("fake-s3", [] (gpointer loop) -> gpointer
         {
-            g_main_loop_run (static_cast<GMainLoop*> (loop));
+            auto main_loop = static_cast<GMainLoop*> (loop);
+            g_main_context_push_thread_default (g_main_loop_get_context (main_loop));
+            g_main_loop_run (main_loop);
+            g_main_context_pop_thread_default (g_main_loop_get_context (main_loop));
             return nullptr;
         }, m_loop);
     }
@@ -89,6 +97,7 @@ public:
         g_thread_join (m_thread);
         g_main_loop_unref (m_loop);
         g_object_unref (m_service);
+        g_main_context_unref (m_context);
     }
 
     FakeS3Server (const FakeS3Server&) = delete;
@@ -222,6 +231,7 @@ private:
         return TRUE;
     }
 
+    GMainContext *m_context;
     GSocketService *m_service;
     GMainLoop *m_loop;
     GThread *m_thread;

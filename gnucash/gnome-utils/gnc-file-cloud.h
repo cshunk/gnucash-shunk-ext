@@ -61,6 +61,9 @@ gboolean gnc_file_cloud_query_upload (GtkWindow *parent, gboolean can_cancel);
  *  pending are found again the next time it is opened. */
 void gnc_file_cloud_forget (void);
 
+/** Set up the Cloud page of Preferences when it is shown. It is called by GtkBuilder. */
+void gnc_file_cloud_prefs_realize_cb (GtkWidget *page, gpointer dialog);
+
 #ifdef __cplusplus
 }
 #endif

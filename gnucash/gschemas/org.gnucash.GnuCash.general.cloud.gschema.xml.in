@@ -1,0 +1,35 @@
+<!-- Settings for cloud saving. Added 2026-12-23 for gnucash-shunk-ext. -->
+<schemalist gettext-domain="@PROJECT_NAME@">
+  <schema id="org.gnucash.GnuCash.general.cloud" path="/org/gnucash/GnuCash/general/cloud/">
+    <key name="enabled" type="b">
+      <default>false</default>
+      <summary>Save files to the cloud</summary>
+      <description>If active, each file is also kept in the S3 bucket set below, and the newer version is used when the file is opened.</description>
+    </key>
+    <key name="s3-endpoint" type="s">
+      <default>'https://s3.us-east-1.amazonaws.com'</default>
+      <summary>S3 endpoint</summary>
+      <description>The address of the S3 service, such as https://s3.us-east-1.amazonaws.com.</description>
+    </key>
+    <key name="s3-region" type="s">
+      <default>'us-east-1'</default>
+      <summary>S3 region</summary>
+      <description>The region of the bucket.</description>
+    </key>
+    <key name="s3-bucket" type="s">
+      <default>''</default>
+      <summary>S3 bucket</summary>
+      <description>The name of the bucket that holds the files.</description>
+    </key>
+    <key name="s3-folder" type="s">
+      <default>''</default>
+      <summary>Folder in the bucket</summary>
+      <description>The folder in the bucket that holds the files, or empty for the top of the bucket.</description>
+    </key>
+    <key name="s3-access-key-id" type="s">
+      <default>''</default>
+      <summary>Access key ID</summary>
+      <description>The ID of the access key used to sign in to the S3 service. Its secret is kept in the system's credential storage, not here.</description>
+    </key>
+  </schema>
+</schemalist>

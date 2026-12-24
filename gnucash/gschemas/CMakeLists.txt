@@ -1,3 +1,4 @@
+# Modified 2026-12-23 for gnucash-shunk-ext: settings for cloud saving.
 
 set(gschema_SOURCES
   org.gnucash.GnuCash.deprecated.gschema.xml
@@ -12,6 +13,7 @@ set(gschema_SOURCES
   org.gnucash.GnuCash.dialogs.reconcile.gschema.xml
   org.gnucash.GnuCash.dialogs.sxs.gschema.xml
   org.gnucash.GnuCash.dialogs.totd.gschema.xml
+  org.gnucash.GnuCash.general.cloud.gschema.xml
   org.gnucash.GnuCash.general.finance-quote.gschema.xml
   org.gnucash.GnuCash.gschema.xml
   org.gnucash.GnuCash.history.gschema.xml

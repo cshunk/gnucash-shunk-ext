@@ -230,6 +230,7 @@ gnucash/gschemas/org.gnucash.GnuCash.dialogs.import.qif.gschema.xml.in
 gnucash/gschemas/org.gnucash.GnuCash.dialogs.reconcile.gschema.xml.in
 gnucash/gschemas/org.gnucash.GnuCash.dialogs.sxs.gschema.xml.in
 gnucash/gschemas/org.gnucash.GnuCash.dialogs.totd.gschema.xml.in
+gnucash/gschemas/org.gnucash.GnuCash.general.cloud.gschema.xml.in
 gnucash/gschemas/org.gnucash.GnuCash.general.finance-quote.gschema.xml.in
 gnucash/gschemas/org.gnucash.GnuCash.gschema.xml.in
 gnucash/gschemas/org.gnucash.GnuCash.history.gschema.xml.in
@@ -255,6 +256,7 @@ gnucash/gtkbuilder/dialog-bi-import-gui.glade
 gnucash/gtkbuilder/dialog-billterms.glade
 gnucash/gtkbuilder/dialog-book-close.glade
 gnucash/gtkbuilder/dialog-choose-owner.glade
+gnucash/gtkbuilder/dialog-cloud-prefs.glade
 gnucash/gtkbuilder/dialog-commodities.glade
 gnucash/gtkbuilder/dialog-commodity.glade
 gnucash/gtkbuilder/dialog-customer.glade
@@ -626,6 +628,7 @@ libgnucash/backend/xml/sixtp-utils.cpp
 libgnucash/cloud/gnc-cloud-files.cpp
 libgnucash/cloud/gnc-cloud-folder-store.cpp
 libgnucash/cloud/gnc-cloud-s3-store.cpp
+libgnucash/cloud/gnc-cloud-secrets.cpp
 libgnucash/cloud/gnc-cloud-sync.cpp
 libgnucash/cloud/gnc-cloud-uploader.cpp
 libgnucash/core-utils/binreloc.c

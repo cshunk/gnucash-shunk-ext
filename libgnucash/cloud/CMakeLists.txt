@@ -7,6 +7,7 @@ set(cloud_HEADERS
   gnc-cloud-files.hpp
   gnc-cloud-folder-store.hpp
   gnc-cloud-s3-store.hpp
+  gnc-cloud-secrets.hpp
   gnc-cloud-store.hpp
   gnc-cloud-sync.hpp
   gnc-cloud-uploader.hpp
@@ -16,6 +17,7 @@ set(cloud_SOURCES
   gnc-cloud-files.cpp
   gnc-cloud-folder-store.cpp
   gnc-cloud-s3-store.cpp
+  gnc-cloud-secrets.cpp
   gnc-cloud-sync.cpp
   gnc-cloud-uploader.cpp
 )
@@ -26,7 +28,18 @@ find_package(Threads REQUIRED)
 find_package(CURL 7.85 REQUIRED)
 target_link_libraries(gnc-cloud PkgConfig::GLIB2 Threads::Threads CURL::libcurl)
 target_compile_definitions(gnc-cloud PRIVATE -DG_LOG_DOMAIN=\"gnc.cloud\")
-target_include_directories(gnc-cloud PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(gnc-cloud PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+  PRIVATE ${CMAKE_BINARY_DIR}/common)
+set_source_files_properties (${cloud_SOURCES} PROPERTIES OBJECT_DEPENDS ${CONFIG_H})
+# The system's credential storage.
+if (WIN32)
+  target_link_libraries(gnc-cloud advapi32)
+elseif (APPLE)
+  target_link_libraries(gnc-cloud "-framework Security" "-framework CoreFoundation")
+elseif (LIBSECRET_FOUND)
+  target_include_directories(gnc-cloud PRIVATE ${LIBSECRET_INCLUDE_DIRS})
+  target_link_libraries(gnc-cloud ${LIBSECRET_LDFLAGS})
+endif()
 
 if (APPLE)
   set_target_properties(gnc-cloud PROPERTIES INSTALL_NAME_DIR "${CMAKE_INSTALL_FULL_LIBDIR}")

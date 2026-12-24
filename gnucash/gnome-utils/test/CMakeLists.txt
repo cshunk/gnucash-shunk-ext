@@ -30,8 +30,10 @@ gnc_add_scheme_tests(test-load-gnome-utils-module.scm)
 set(file_cloud_test_INCLUDES
   ${CMAKE_BINARY_DIR}/common
   ${CMAKE_SOURCE_DIR}/gnucash/gnome-utils
+  ${CMAKE_SOURCE_DIR}/libgnucash/cloud/test
+  ${GIO_INCLUDE_DIRS}
 )
-set(file_cloud_test_LIBS gnc-gnome-utils gnc-cloud gtest)
+set(file_cloud_test_LIBS gnc-gnome-utils gnc-cloud ${GIO_LDFLAGS} gtest)
 gnc_add_test_with_guile(test-gnc-file-cloud gtest-gnc-file-cloud.cpp
   file_cloud_test_INCLUDES file_cloud_test_LIBS "GSETTINGS_SCHEMA_DIR=${SCHEMADIR_BUILD}")
 if (COMPILE_GSCHEMAS)

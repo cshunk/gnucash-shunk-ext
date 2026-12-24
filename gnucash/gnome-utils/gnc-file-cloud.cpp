@@ -34,9 +34,12 @@
 #include <glib/gi18n.h>
 #include <gtk/gtk.h>
 
+#include "dialog-preferences.h"
 #include "dialog-utils.h"
 #include "gnc-cloud-files.hpp"
 #include "gnc-cloud-folder-store.hpp"
+#include "gnc-cloud-s3-store.hpp"
+#include "gnc-cloud-secrets.hpp"
 #include "gnc-cloud-sync.hpp"
 #include "gnc-cloud-uploader.hpp"
 #include "gnc-file-cloud.h"
@@ -45,6 +48,7 @@
 #include "gnc-gui-query.h"
 #include "gnc-hooks.h"
 #include "gnc-main-window.h"
+#include "gnc-prefs.h"
 #include "gnc-session.h"
 #include "gnc-ui.h"
 #include "gnc-uri-utils.h"
@@ -62,6 +66,8 @@ static std::unique_ptr<Uploader> s_uploader;
 static std::string s_path;
 
 static guint s_timer = 0;
+/* Set when the settings change, so that the next save uses the new ones. */
+static bool s_settings_changed = false;
 static gboolean s_auto_save = FALSE;
 /* Set while a dialog waits for the upload, and deals with the result itself. */
 static bool s_waiting = false;
@@ -80,14 +86,65 @@ now ()
     return std::chrono::steady_clock::now ();
 }
 
-/* The store that is set up, or null if cloud saving is off. There is no real store yet. The environment
- * variable is for developing and testing: it makes a local folder stand in for one. */
+constexpr const char* prefs_group = "general.cloud";
+
+static std::string
+pref_text (const char *name)
+{
+    std::unique_ptr<char, decltype (&g_free)> value {gnc_prefs_get_string (prefs_group, name), g_free};
+    return value ? g_strstrip (value.get ()) : "";
+}
+
+/* The name of the secret of an access key in the credential storage. */
+static std::string
+secret_name (const std::string& key_id)
+{
+    return "s3-secret:" + key_id;
+}
+
+/* The S3 store in the settings, whether or not cloud saving is on. Throws StoreError if the settings
+ * can't be used. */
+static std::shared_ptr<Store>
+make_s3_store ()
+{
+    S3Settings settings {pref_text ("s3-endpoint"), pref_text ("s3-region"), pref_text ("s3-bucket"),
+                         pref_text ("s3-folder")};
+    auto key_id = pref_text ("s3-access-key-id");
+    /* Read each time, so that a secret saved later is used, and the store can't outlive a removed one. */
+    auto credentials = [key_id] () -> S3Credentials
+    {
+        if (key_id.empty ())
+            throw StoreError {StoreError::Kind::not_signed_in,
+                              _("No access key ID has been set, in Preferences on the Cloud page.")};
+        std::optional<std::string> secret;
+        try
+        {
+            secret = secrets::find (secret_name (key_id));
+        }
+        catch (const SecretsError& error)
+        {
+            throw StoreError {StoreError::Kind::not_signed_in, error.what ()};
+        }
+        if (!secret)
+            throw StoreError {StoreError::Kind::not_signed_in,
+                              _("The secret access key isn't saved on this computer. Enter it in "
+                                "Preferences, on the Cloud page.")};
+        return {key_id, *secret, {}};
+    };
+    return std::make_shared<S3Store> (std::move (settings), std::move (credentials));
+}
+
+/* The store that is set up, or null if cloud saving is off. Throws StoreError if the settings can't be
+ * used. The environment variable is for developing and testing: it makes a local folder stand in for
+ * a store. */
 static std::shared_ptr<Store>
 make_store ()
 {
     if (auto folder = g_getenv ("GNC_CLOUD_TEST_FOLDER"); folder && *folder)
         return std::make_shared<FolderStore> (from_utf8 (folder));
-    return nullptr;
+    if (!gnc_prefs_get_bool (prefs_group, "enabled"))
+        return nullptr;
+    return make_s3_store ();
 }
 
 static fs::path
@@ -380,12 +437,21 @@ static void
 follow (const std::string& path)
 {
     gnc_file_cloud_forget ();
+    s_settings_changed = false;
     if (path.empty ())
         return;
-    if (auto store = make_store ())
+    try
     {
-        s_uploader = std::make_unique<Uploader> (store, from_utf8 (path), state_dir ());
-        s_path = path;
+        if (auto store = make_store ())
+        {
+            s_uploader = std::make_unique<Uploader> (store, from_utf8 (path), state_dir ());
+            s_path = path;
+        }
+    }
+    catch (const StoreError& error)
+    {
+        PWARN ("Cannot use the cloud settings: %s", error.what ());
+        show_failure (error.what ());
     }
 }
 
@@ -403,7 +469,7 @@ static void
 book_saved (QofSession *session, gpointer)
 {
     auto path = session_path (session);
-    if (!s_uploader || path != s_path)
+    if (!s_uploader || path != s_path || s_settings_changed)
         follow (path);
     if (!s_uploader)
         return;
@@ -417,12 +483,20 @@ book_closed (QofSession*, gpointer)
     gnc_file_cloud_forget ();
 }
 
+static void
+settings_changed (gpointer, gchar*, gpointer)
+{
+    s_settings_changed = true;
+}
+
 void
 gnc_file_cloud_init (void)
 {
     gnc_hook_add_dangler (HOOK_BOOK_OPENED, (GFunc)book_opened, nullptr, nullptr);
     gnc_hook_add_dangler (HOOK_BOOK_SAVED, (GFunc)book_saved, nullptr, nullptr);
     gnc_hook_add_dangler (HOOK_BOOK_CLOSED, (GFunc)book_closed, nullptr, nullptr);
+    gnc_prefs_register_group_cb (prefs_group, (gpointer)settings_changed, nullptr);
+    gnc_preferences_add_page ("dialog-cloud-prefs.glade", "cloud_prefs", _("Cloud"));
 }
 
 void
@@ -460,14 +534,16 @@ gnc_file_cloud_save_now (void)
 gboolean
 gnc_file_cloud_fetch_newer (GtkWindow *parent, const char *path_text, gboolean is_readonly)
 {
-    auto store = make_store ();
-    if (!store || !path_text || !*path_text)
+    if (!path_text || !*path_text)
         return TRUE;
 
     bool have_local = false;
     std::string reason;
     try
     {
+        auto store = make_store ();
+        if (!store)
+            return TRUE;
         auto path = from_utf8 (path_text);
         have_local = fs::exists (path);
         if (have_local && is_sqlite (path))
@@ -622,4 +698,118 @@ gnc_file_cloud_query_upload (GtkWindow *parent, gboolean can_cancel)
     if (s_uploader)
         uploader_changed ();
     return TRUE;
+}
+
+/* The Cloud page of Preferences. */
+
+/* The widget with this name in the page, which keeps the names given in the glade file. */
+static GtkWidget *
+find_named (GtkWidget *widget, const char *name)
+{
+    if (GTK_IS_BUILDABLE (widget) && g_strcmp0 (gtk_buildable_get_name (GTK_BUILDABLE (widget)), name) == 0)
+        return widget;
+    if (!GTK_IS_CONTAINER (widget))
+        return nullptr;
+    std::unique_ptr<GList, decltype (&g_list_free)>
+        children {gtk_container_get_children (GTK_CONTAINER (widget)), g_list_free};
+    for (auto node = children.get (); node; node = node->next)
+        if (auto found = find_named (GTK_WIDGET (node->data), name))
+            return found;
+    return nullptr;
+}
+
+static GtkLabel *
+page_label (GtkWidget *page, const char *name)
+{
+    return GTK_LABEL (find_named (page, name));
+}
+
+/* The access key ID on the page. It can be ahead of the setting, which is updated after each change. */
+static std::string
+page_key_id (GtkWidget *page)
+{
+    std::unique_ptr<char, decltype (&g_free)> text {
+        g_strdup (gtk_entry_get_text (GTK_ENTRY (find_named (page, "pref/general.cloud/s3-access-key-id")))),
+        g_free};
+    return g_strstrip (text.get ());
+}
+
+/* Say whether there is a secret for the access key on the page. */
+static void
+show_secret_status (GtkWidget *page)
+{
+    auto status = page_label (page, "cloud_secret_status");
+    auto key_id = page_key_id (page);
+    if (key_id.empty ())
+    {
+        gtk_label_set_text (status, _("Enter the access key ID, then its secret."));
+        return;
+    }
+    try
+    {
+        gtk_label_set_text (status, secrets::find (secret_name (key_id))
+                            ? _("The secret for this access key is saved on this computer.")
+                            : _("No secret is saved on this computer for this access key."));
+    }
+    catch (const SecretsError& error)
+    {
+        gtk_label_set_text (status, error.what ());
+    }
+}
+
+static void
+save_secret_cb (GtkButton*, GtkWidget *page)
+{
+    auto entry = GTK_ENTRY (find_named (page, "cloud_secret"));
+    std::string secret = gtk_entry_get_text (entry);
+    auto key_id = page_key_id (page);
+    if (key_id.empty () || secret.empty ())
+    {
+        gtk_label_set_text (page_label (page, "cloud_secret_status"),
+                            _("Enter the access key ID and its secret first."));
+        return;
+    }
+    try
+    {
+        secrets::store (secret_name (key_id), secret);
+        gtk_entry_set_text (entry, "");
+        show_secret_status (page);
+    }
+    catch (const SecretsError& error)
+    {
+        gtk_label_set_text (page_label (page, "cloud_secret_status"), error.what ());
+    }
+}
+
+static void
+test_connection_cb (GtkButton*, GtkWidget *page)
+{
+    auto result = page_label (page, "cloud_test_result");
+    std::string text;
+    try
+    {
+        auto store = make_s3_store ();
+        /* Any name will do: what matters is whether the bucket answers. */
+        run_waiting (GTK_WINDOW (gtk_widget_get_toplevel (page)), _("Checking the connection…"),
+                     [store] { return store->current ("gnucash-connection-test"); });
+        text = _("GnuCash can reach the bucket with these settings.");
+    }
+    catch (const std::exception& error)
+    {
+        text = std::string {_("GnuCash can't use the bucket with these settings.")} + "\n" + error.what ();
+    }
+    gtk_label_set_text (result, text.c_str ());
+}
+
+void
+gnc_file_cloud_prefs_realize_cb (GtkWidget *page, gpointer)
+{
+    g_signal_connect (find_named (page, "cloud_save_secret"), "clicked", G_CALLBACK (save_secret_cb), page);
+    g_signal_connect (find_named (page, "cloud_secret"), "activate",
+                      G_CALLBACK (+[] (GtkEntry*, GtkWidget *page) { save_secret_cb (nullptr, page); }),
+                      page);
+    g_signal_connect (find_named (page, "cloud_test"), "clicked", G_CALLBACK (test_connection_cb), page);
+    g_signal_connect_swapped (find_named (page, "pref/general.cloud/s3-access-key-id"), "changed",
+                              G_CALLBACK (show_secret_status), page);
+    show_secret_status (page);
 }

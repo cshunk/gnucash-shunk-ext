@@ -37,11 +37,15 @@
 #include <vector>
 
 #include "Account.h"
+#include "dialog-utils.h"
+#include "fake-s3-server.hpp"
 #include "gnc-cloud-files.hpp"
+#include "gnc-cloud-secrets.hpp"
 #include "gnc-commodity.h"
 #include "gnc-engine.h"
 #include "gnc-file-cloud.h"
 #include "gnc-file.h"
+#include "gnc-prefs.h"
 #include "gnc-prefs-utils.h"
 #include "gnc-session.h"
 #include "gnc-ui-util.h"
@@ -96,9 +100,11 @@ private:
         for (auto node = windows; node && !found; node = node->next)
         {
             auto widget = GTK_WIDGET (node->data);
-            if (GTK_IS_MESSAGE_DIALOG (widget) && gtk_widget_get_visible (widget) &&
-                !g_object_get_data (G_OBJECT (widget), "answered") &&
-                has_buttons (GTK_DIALOG (widget)))
+            if (!gtk_widget_get_visible (widget) || g_object_get_data (G_OBJECT (widget), "answered"))
+                continue;
+            /* A test that goes wrong mustn't leave a window waiting on the screen. */
+            if (GTK_IS_FILE_CHOOSER_DIALOG (widget) ||
+                (GTK_IS_MESSAGE_DIALOG (widget) && has_buttons (GTK_DIALOG (widget))))
                 found = widget;
         }
         g_list_free (windows);
@@ -106,13 +112,18 @@ private:
             return G_SOURCE_CONTINUE;
 
         char *text = nullptr, *more = nullptr;
-        g_object_get (found, "text", &text, "secondary-text", &more, nullptr);
+        if (GTK_IS_MESSAGE_DIALOG (found))
+            g_object_get (found, "text", &text, "secondary-text", &more, nullptr);
+        else
+            text = g_strdup ("(file chooser)");
         self->texts.push_back (std::string {text ? text : ""} + "\n" + (more ? more : ""));
         g_free (text);
         g_free (more);
 
         int answer = GTK_RESPONSE_DELETE_EVENT;
-        if (!self->next.empty ())
+        if (GTK_IS_FILE_CHOOSER_DIALOG (found))
+            answer = GTK_RESPONSE_CANCEL;
+        else if (!self->next.empty ())
         {
             answer = self->next.front ();
             self->next.pop_front ();
@@ -167,11 +178,12 @@ has_account (const char *name)
     return gnc_account_lookup_by_name (gnc_book_get_root_account (gnc_get_current_book ()), name);
 }
 
-/* Handle events until done, or for ten seconds. */
+/* Handle events until done, or for a while. */
 bool
-run_until (const std::function<bool()>& done)
+run_until (const std::function<bool()>& done,
+           std::chrono::milliseconds limit = std::chrono::milliseconds {10000})
 {
-    auto end = std::chrono::steady_clock::now () + 10s;
+    auto end = std::chrono::steady_clock::now () + limit;
     while (!done ())
     {
         if (std::chrono::steady_clock::now () > end)
@@ -573,6 +585,176 @@ TEST_F (FileCloud, turned_off_it_does_nothing)
     EXPECT_TRUE (gnc_file_query_save (nullptr, TRUE));
     EXPECT_EQ (read (cloud_file), before);
     EXPECT_TRUE (answers.texts.empty ());
+}
+
+/* Cloud saving set up in the settings, with an imitation of S3. */
+class FileCloudS3 : public FileCloud
+{
+protected:
+    void SetUp () override
+    {
+        FileCloud::SetUp ();
+        if (IsSkipped ())
+            return;
+        g_unsetenv ("GNC_CLOUD_TEST_FOLDER");
+        gnc_prefs_set_bool (group, "enabled", TRUE);
+        gnc_prefs_set_string (group, "s3-endpoint", server.endpoint ().c_str ());
+        gnc_prefs_set_string (group, "s3-bucket", "test-bucket");
+        gnc_prefs_set_string (group, "s3-folder", "books");
+        gnc_prefs_set_string (group, "s3-access-key-id", key_id.c_str ());
+    }
+
+    ~FileCloudS3 () override
+    {
+        try
+        {
+            gnc::cloud::secrets::remove ("s3-secret:" + key_id);
+        }
+        catch (const gnc::cloud::SecretsError&)
+        {
+        }
+        for (auto key : {"enabled", "s3-endpoint", "s3-bucket", "s3-folder", "s3-access-key-id"})
+            gnc_prefs_reset (group, key);
+    }
+
+    /* The files uploaded to the store. */
+    std::vector<std::string> uploads () const
+    {
+        std::vector<std::string> result;
+        for (const auto& request : server.requests)
+            if (request.method == "PUT")
+                result.push_back (request.path);
+        return result;
+    }
+
+    static constexpr const char *group = "general.cloud";
+    std::string key_id {"TESTKEY" + std::to_string (g_random_int ())};
+    FakeS3Server server;
+};
+
+TEST_F (FileCloudS3, saving_uses_the_bucket_in_the_settings)
+{
+    try
+    {
+        gnc::cloud::secrets::store ("s3-secret:" + key_id, "test-secret");
+    }
+    catch (const gnc::cloud::SecretsError& error)
+    {
+        GTEST_SKIP () << error.what ();
+    }
+    write_book (local, "First");
+    ASSERT_TRUE (open ());
+    add_account (gnc_get_current_book (), "Added");
+    gnc_file_save (nullptr);
+    ASSERT_TRUE (uploaded ());
+    EXPECT_EQ (uploads (), std::vector<std::string> {"/test-bucket/books/book.gnucash"});
+    EXPECT_TRUE (answers.texts.empty ());
+}
+
+TEST_F (FileCloudS3, a_missing_secret_is_explained_and_nothing_is_sent)
+{
+    write_book (local, "First");
+    /* Opening can't check the cloud either, so it asks whether to open the local file. */
+    answers.next = {GTK_RESPONSE_OK};
+    ASSERT_TRUE (open ());
+    ASSERT_EQ (answers.texts.size (), 1u);
+    EXPECT_NE (answers.texts[0].find ("secret"), std::string::npos) << answers.texts[0];
+
+    add_account (gnc_get_current_book (), "Added");
+    gnc_file_save (nullptr);
+    ASSERT_TRUE (run_until ([this] { return answers.texts.size () > 1; }));
+    EXPECT_NE (answers.texts[1].find ("secret"), std::string::npos) << answers.texts[1];
+    EXPECT_TRUE (gnc_file_cloud_is_pending ());
+    EXPECT_TRUE (uploads ().empty ());
+}
+
+TEST_F (FileCloudS3, turning_it_off_takes_effect_at_the_next_save)
+{
+    gnc_prefs_set_bool (group, "enabled", FALSE);
+    write_book (local, "First");
+    ASSERT_TRUE (open ());
+    add_account (gnc_get_current_book (), "Added");
+    gnc_file_save (nullptr);
+    EXPECT_FALSE (gnc_file_cloud_is_pending ());
+    EXPECT_TRUE (server.requests.empty ());
+
+    gnc_prefs_set_bool (group, "enabled", TRUE);
+    /* GnuCash names its backup copies by the second, and can't save twice in one. */
+    g_usleep (1100000);
+    add_account (gnc_get_current_book (), "More");
+    gnc_file_save (nullptr);
+    EXPECT_TRUE (gnc_file_cloud_is_pending ());
+}
+
+/* The Cloud page of Preferences, on its own. */
+class CloudPrefsPage : public FileCloudS3
+{
+protected:
+    void SetUp () override
+    {
+        FileCloudS3::SetUp ();
+        if (IsSkipped ())
+            return;
+        builder = gtk_builder_new ();
+        gnc_builder_add_from_file (builder, "dialog-cloud-prefs.glade", "cloud_prefs");
+        page = GTK_WIDGET (gtk_builder_get_object (builder, "cloud_prefs"));
+        ASSERT_TRUE (page);
+        gtk_builder_connect_signals_full (builder, gnc_builder_connect_full_func, nullptr);
+        /* As Preferences would show it. */
+        gtk_entry_set_text (get<GtkEntry> ("pref/general.cloud/s3-access-key-id"), key_id.c_str ());
+        window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+        gtk_container_add (GTK_CONTAINER (window), page);
+        gtk_widget_show_all (window);
+        run_until ([] { return false; }, std::chrono::milliseconds {200});
+    }
+
+    ~CloudPrefsPage () override
+    {
+        if (window)
+            gtk_widget_destroy (window);
+        if (builder)
+            g_object_unref (builder);
+    }
+
+    template <typename Type> Type *get (const char *name)
+    {
+        return reinterpret_cast<Type*> (gtk_builder_get_object (builder, name));
+    }
+    std::string text (const char *label) { return gtk_label_get_text (get<GtkLabel> (label)); }
+
+    GtkBuilder *builder {};
+    GtkWidget *page {}, *window {};
+};
+
+TEST_F (CloudPrefsPage, shows_the_settings_and_saves_the_secret)
+{
+    EXPECT_EQ (std::string {gtk_entry_get_text (get<GtkEntry> ("pref/general.cloud/s3-bucket"))}, "");
+    EXPECT_NE (text ("cloud_secret_status").find ("No secret"), std::string::npos)
+        << text ("cloud_secret_status");
+
+    gtk_entry_set_text (get<GtkEntry> ("cloud_secret"), "test-secret");
+    gtk_button_clicked (get<GtkButton> ("cloud_save_secret"));
+    EXPECT_EQ (std::string {gtk_entry_get_text (get<GtkEntry> ("cloud_secret"))}, "");
+    EXPECT_NE (text ("cloud_secret_status").find ("is saved"), std::string::npos)
+        << text ("cloud_secret_status");
+    EXPECT_EQ (gnc::cloud::secrets::find ("s3-secret:" + key_id), "test-secret");
+
+    /* Another key has no secret yet. */
+    gtk_entry_set_text (get<GtkEntry> ("pref/general.cloud/s3-access-key-id"), "OTHERKEY");
+    EXPECT_NE (text ("cloud_secret_status").find ("No secret"), std::string::npos);
+}
+
+TEST_F (CloudPrefsPage, the_connection_can_be_tested)
+{
+    gnc::cloud::secrets::store ("s3-secret:" + key_id, "test-secret");
+    gtk_button_clicked (get<GtkButton> ("cloud_test"));
+    EXPECT_NE (text ("cloud_test_result").find ("can reach"), std::string::npos) << text ("cloud_test_result");
+    EXPECT_EQ (server.requests.at (0).method, "HEAD");
+
+    gnc_prefs_set_string (group, "s3-endpoint", "http://s3.example.com");
+    gtk_button_clicked (get<GtkButton> ("cloud_test"));
+    EXPECT_NE (text ("cloud_test_result").find ("can't use"), std::string::npos) << text ("cloud_test_result");
+    EXPECT_NE (text ("cloud_test_result").find ("https"), std::string::npos);
 }
 
 int

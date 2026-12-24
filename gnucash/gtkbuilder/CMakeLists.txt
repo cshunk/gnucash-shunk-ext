@@ -1,3 +1,4 @@
+# Modified 2026-12-23 for gnucash-shunk-ext: settings for cloud saving.
 set (gtkbuilder_SOURCES
         assistant-acct-period.glade
         assistant-csv-account-import.glade
@@ -20,6 +21,7 @@ set (gtkbuilder_SOURCES
         dialog-book-close.glade
         dialog-choose-owner.glade
         dialog-commodities.glade
+        dialog-cloud-prefs.glade
         dialog-commodity.glade
         dialog-custom-report.glade
         dialog-customer-import-gui.glade
