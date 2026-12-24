@@ -22,10 +22,13 @@
 #define GNC_CLOUD_STORE_HPP
 
 #include <ctime>
+#include <cstdint>
+#include <ctime>
 #include <filesystem>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace gnc::cloud
 {
@@ -39,6 +42,14 @@ struct Version
     std::string md5;
     /** When the file was last changed, in seconds since 1970 UTC. */
     std::time_t modified {};
+};
+
+/** A file in a store, as a list of them gives it. */
+struct StoredFile
+{
+    std::string name;
+    std::time_t modified {};
+    std::uintmax_t size {};
 };
 
 class StoreError : public std::runtime_error
@@ -72,6 +83,9 @@ public:
     /** Identifies the store, including the account and folder, so that what is known about a file in
      *  one store is not applied to another. */
     virtual std::string identity () const = 0;
+
+    /** The files in the store's folder, sorted by name. The history folder isn't included. */
+    virtual std::vector<StoredFile> list () = 0;
 
     /** The file's current version, or nullopt if the store doesn't have the file. */
     virtual std::optional<Version> current (const std::string& name) = 0;

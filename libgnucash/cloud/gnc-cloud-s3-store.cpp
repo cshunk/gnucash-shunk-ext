@@ -69,14 +69,15 @@ trim_slashes (const std::string& text)
     return first == text.npos ? "" : text.substr (first, text.find_last_not_of ('/') - first + 1);
 }
 
-/* S3 signatures need everything but these characters encoded. */
+/* S3 signatures need everything but these characters encoded, and in a query, slashes too. */
 std::string
-encode_path (const std::string& path)
+encode_path (const std::string& path, bool in_query = false)
 {
     std::string result;
     for (unsigned char c : path)
     {
-        if (c < 128 && (g_ascii_isalnum (c) || std::string_view {"-._~/"}.contains (c)))
+        if (c < 128 && (g_ascii_isalnum (c) || std::string_view {"-._~"}.contains (c) ||
+                        (c == '/' && !in_query)))
             result += c;
         else
         {
@@ -344,6 +345,51 @@ S3Store::fail (const Response& response) const
     throw StoreError {Kind::failed, "The store answered with error " +
                       std::to_string (response.status) + (code.empty () ? "" : " (" + code + ")") +
                       (message.empty () ? "" : ": " + message)};
+}
+
+std::vector<StoredFile>
+S3Store::list ()
+{
+    auto prefix = m_settings.folder.empty () ? "" : m_settings.folder + "/";
+    std::vector<StoredFile> files;
+    std::string token;
+    /* A page at a time, small enough for an answer that is read whole. */
+    for (int page = 0; page < 100; ++page)
+    {
+        /* In the order that signatures need. */
+        auto query = (token.empty () ? "" : "continuation-token=" + encode_path (token, true) + "&") +
+            "delimiter=%2F&encoding-type=url&list-type=2&max-keys=100&prefix=" + encode_path (prefix, true);
+        auto response = send ({"GET", encode_path ("/" + m_settings.bucket) + "?" + query});
+        if (response.status != 200)
+            fail (response);
+
+        const auto& body = response.body;
+        for (auto start = body.find ("<Contents>"); start != body.npos;
+             start = body.find ("<Contents>", start + 1))
+        {
+            auto entry = body.substr (start, body.find ("</Contents>", start) - start);
+            /* Encoded as in a form, so a space is a plus. */
+            auto encoded = xml_element (entry, "Key");
+            std::replace (encoded.begin (), encoded.end (), '+', ' ');
+            std::unique_ptr<char, decltype (&g_free)>
+                key {g_uri_unescape_string (encoded.c_str (), nullptr), g_free};
+            std::string name = key ? key.get () : "";
+            if (!name.starts_with (prefix) || name.size () == prefix.size ())
+                continue;
+            StoredFile file {name.substr (prefix.size ())};
+            std::unique_ptr<GDateTime, decltype (&g_date_time_unref)>
+                time {g_date_time_new_from_iso8601 (xml_element (entry, "LastModified").c_str (), nullptr),
+                      g_date_time_unref};
+            file.modified = time ? g_date_time_to_unix (time.get ()) : 0;
+            file.size = g_ascii_strtoull (xml_element (entry, "Size").c_str (), nullptr, 10);
+            files.push_back (std::move (file));
+        }
+        token = xml_element (body, "IsTruncated") == "true" ? xml_element (body, "NextContinuationToken") : "";
+        if (token.empty ())
+            break;
+    }
+    std::sort (files.begin (), files.end (), [] (const auto& a, const auto& b) { return a.name < b.name; });
+    return files;
 }
 
 std::optional<Version>

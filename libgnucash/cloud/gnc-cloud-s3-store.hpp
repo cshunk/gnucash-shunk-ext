@@ -66,6 +66,7 @@ public:
     S3Store (S3Settings settings, CredentialSource credentials);
 
     std::string identity () const override;
+    std::vector<StoredFile> list () override;
     std::optional<Version> current (const std::string& name) override;
     Version download (const std::string& name, const std::filesystem::path& dest) override;
     void archive (const std::string& name, const std::string& history_name,

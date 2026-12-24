@@ -80,8 +80,47 @@ public:
 
     std::deque<int> next;
     std::vector<std::string> texts;
+    /* If set, a folder chooser chooses this; otherwise file choosers are cancelled. */
+    std::string folder;
 
 private:
+    static bool is_cloud_files (GtkWidget *widget)
+    {
+        return GTK_IS_DIALOG (widget) && g_strcmp0 (gtk_widget_get_name (widget), "gnc-id-cloud-file-chooser") == 0;
+    }
+
+    static GtkWidget *find_view (GtkWidget *widget)
+    {
+        if (GTK_IS_TREE_VIEW (widget))
+            return widget;
+        GtkWidget *found = nullptr;
+        if (GTK_IS_CONTAINER (widget))
+        {
+            auto children = gtk_container_get_children (GTK_CONTAINER (widget));
+            for (auto node = children; node && !found; node = node->next)
+                found = find_view (GTK_WIDGET (node->data));
+            g_list_free (children);
+        }
+        return found;
+    }
+
+    /* The files in the list, each after a space. */
+    static std::string file_names (GtkWidget *dialog)
+    {
+        std::string result;
+        auto model = gtk_tree_view_get_model (GTK_TREE_VIEW (find_view (dialog)));
+        GtkTreeIter iter;
+        for (auto more = gtk_tree_model_get_iter_first (model, &iter); more;
+             more = gtk_tree_model_iter_next (model, &iter))
+        {
+            char *name = nullptr;
+            gtk_tree_model_get (model, &iter, 0, &name, -1);
+            result += std::string {" "} + name;
+            g_free (name);
+        }
+        return result;
+    }
+
     /* A dialog without any is only waiting for something. */
     static bool has_buttons (GtkDialog *dialog)
     {
@@ -104,7 +143,7 @@ private:
             if (!gtk_widget_get_visible (widget) || g_object_get_data (G_OBJECT (widget), "answered"))
                 continue;
             /* A test that goes wrong mustn't leave a window waiting on the screen. */
-            if (GTK_IS_FILE_CHOOSER_DIALOG (widget) ||
+            if (GTK_IS_FILE_CHOOSER_DIALOG (widget) || is_cloud_files (widget) ||
                 (GTK_IS_MESSAGE_DIALOG (widget) && has_buttons (GTK_DIALOG (widget))))
                 found = widget;
         }
@@ -115,6 +154,8 @@ private:
         char *text = nullptr, *more = nullptr;
         if (GTK_IS_MESSAGE_DIALOG (found))
             g_object_get (found, "text", &text, "secondary-text", &more, nullptr);
+        else if (is_cloud_files (found))
+            text = g_strdup (("(cloud files)" + file_names (found)).c_str ());
         else
             text = g_strdup ("(file chooser)");
         self->texts.push_back (std::string {text ? text : ""} + "\n" + (more ? more : ""));
@@ -122,7 +163,14 @@ private:
         g_free (more);
 
         int answer = GTK_RESPONSE_DELETE_EVENT;
-        if (GTK_IS_FILE_CHOOSER_DIALOG (found))
+        if (GTK_IS_FILE_CHOOSER_DIALOG (found) &&
+            gtk_file_chooser_get_action (GTK_FILE_CHOOSER (found)) == GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER &&
+            !self->folder.empty ())
+        {
+            gtk_file_chooser_set_current_folder (GTK_FILE_CHOOSER (found), self->folder.c_str ());
+            answer = GTK_RESPONSE_ACCEPT;
+        }
+        else if (GTK_IS_FILE_CHOOSER_DIALOG (found))
             answer = GTK_RESPONSE_CANCEL;
         else if (!self->next.empty ())
         {
@@ -277,6 +325,64 @@ TEST_F (FileCloud, a_file_only_in_the_cloud_is_downloaded)
     open_synced ();
     EXPECT_EQ (read (local), read (cloud_file));
     EXPECT_TRUE (answers.texts.empty ());
+}
+
+TEST_F (FileCloud, a_file_chosen_from_the_cloud_is_kept_in_the_chosen_folder)
+{
+    write_book (cloud_file, "First");
+    write_book (cloud / "another.gnucash", "Another");
+    fs::create_directories (cloud / "history");
+    auto chosen = root / "chosen";
+    fs::create_directories (chosen);
+    answers.folder = to_utf8 (chosen);
+    answers.next = {GTK_RESPONSE_OK};
+
+    gnc_file_cloud_open_from_cloud (nullptr);
+    ASSERT_FALSE (answers.texts.empty ());
+    EXPECT_EQ (answers.texts[0], "(cloud files) another.gnucash book.gnucash\n");
+    ASSERT_TRUE (fs::exists (chosen / "another.gnucash")) << answers.texts.back ();
+    EXPECT_TRUE (has_account ("Another"));
+    EXPECT_EQ (read (chosen / "another.gnucash"), read (cloud / "another.gnucash"));
+    EXPECT_FALSE (gnc_file_cloud_is_pending ());
+    EXPECT_EQ (answers.texts.size (), 2u);
+}
+
+TEST_F (FileCloud, choosing_from_the_cloud_can_be_cancelled)
+{
+    write_book (cloud_file, "First");
+    answers.next = {GTK_RESPONSE_CANCEL};
+    gnc_file_cloud_open_from_cloud (nullptr);
+    /* Without a folder, the folder chooser is cancelled. */
+    answers.next = {GTK_RESPONSE_OK};
+    gnc_file_cloud_open_from_cloud (nullptr);
+    EXPECT_EQ (answers.texts.size (), 3u);
+    EXPECT_FALSE (gnc_current_session_exist () && has_account ("First"));
+    EXPECT_EQ (count (root / "local"), 0);
+}
+
+TEST_F (FileCloud, a_name_from_the_cloud_cannot_lead_out_of_the_folder)
+{
+    for (auto name : {"../book.gnucash", "..\\book.gnucash", "..", "C:book.gnucash"})
+    {
+        answers.next = {GTK_RESPONSE_OK};
+        EXPECT_FALSE (gnc_file_cloud_open_in_folder (nullptr, name, to_utf8 (root / "local").c_str ())) << name;
+    }
+    EXPECT_EQ (answers.texts.size (), 4u);
+    EXPECT_EQ (count (root), 2);
+}
+
+TEST_F (FileCloud, with_cloud_saving_off_there_is_nothing_to_choose_from)
+{
+    g_unsetenv ("GNC_CLOUD_TEST_FOLDER");
+    answers.next = {GTK_RESPONSE_OK};
+    gnc_file_cloud_open_from_cloud (nullptr);
+    ASSERT_EQ (answers.texts.size (), 1u);
+    EXPECT_NE (answers.texts[0].find ("Cloud saving is off"), std::string::npos) << answers.texts[0];
+
+    g_setenv ("GNC_CLOUD_TEST_FOLDER", to_utf8 (cloud).c_str (), TRUE);
+    gnc_file_cloud_open_from_cloud (nullptr);
+    ASSERT_EQ (answers.texts.size (), 2u);
+    EXPECT_NE (answers.texts[1].find ("no files"), std::string::npos) << answers.texts[1];
 }
 
 TEST_F (FileCloud, a_newer_cloud_copy_replaces_the_local_file)

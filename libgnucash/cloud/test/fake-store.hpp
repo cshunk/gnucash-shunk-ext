@@ -39,6 +39,12 @@ public:
         std::filesystem::create_directories (folder);
     }
 
+    std::vector<gnc::cloud::StoredFile> list () override
+    {
+        request ();
+        return FolderStore::list ();
+    }
+
     std::optional<Version> current (const std::string& name) override
     {
         request ();

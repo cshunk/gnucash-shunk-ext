@@ -53,6 +53,7 @@
 #include "gnc-prefs.h"
 #include "gnc-session.h"
 #include "gnc-ui.h"
+#include "gnc-ui-util.h"
 #include "gnc-uri-utils.h"
 #include "gnc-window.h"
 #include "qof.h"
@@ -889,6 +890,174 @@ gnc_file_cloud_query_upload (GtkWindow *parent, gboolean can_cancel)
     if (s_uploader)
         uploader_changed ();
     return TRUE;
+}
+
+/* Opening a file from the cloud. */
+
+/* Columns of the list of files. */
+enum { COL_NAME, COL_SAVED, COL_SIZE, N_COLS };
+
+/* Ask which of the store's files to open. */
+static std::optional<std::string>
+choose_cloud_file (GtkWindow *parent, const std::vector<StoredFile>& files)
+{
+    auto dialog = gtk_dialog_new_with_buttons (_("Open from Cloud"), parent,
+                                               static_cast<GtkDialogFlags> (GTK_DIALOG_MODAL |
+                                                                            GTK_DIALOG_DESTROY_WITH_PARENT),
+                                               _("_Cancel"), GTK_RESPONSE_CANCEL,
+                                               _("_Open"), GTK_RESPONSE_OK, nullptr);
+    gtk_widget_set_name (dialog, "gnc-id-cloud-file-chooser");
+    gtk_dialog_set_default_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+    gtk_window_set_default_size (GTK_WINDOW (dialog), 560, 360);
+
+    auto box = gtk_dialog_get_content_area (GTK_DIALOG (dialog));
+    gtk_box_set_spacing (GTK_BOX (box), 6);
+    gtk_container_set_border_width (GTK_CONTAINER (box), 6);
+    auto label = gtk_label_new (_("Choose a file to open. Next you choose a folder on this computer to "
+                                  "keep it in, and from then on GnuCash keeps it in step with the cloud."));
+    gtk_label_set_line_wrap (GTK_LABEL (label), TRUE);
+    gtk_label_set_xalign (GTK_LABEL (label), 0);
+    gtk_box_pack_start (GTK_BOX (box), label, FALSE, FALSE, 0);
+
+    auto list = gtk_list_store_new (N_COLS, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING);
+    for (const auto& file : files)
+    {
+        std::unique_ptr<char, decltype (&g_free)> size {g_format_size (file.size), g_free};
+        GtkTreeIter iter;
+        gtk_list_store_append (list, &iter);
+        gtk_list_store_set (list, &iter, COL_NAME, file.name.c_str (),
+                            COL_SAVED, file.modified ? time_text (file.modified).c_str () : "",
+                            COL_SIZE, size.get (), -1);
+    }
+    auto view = gtk_tree_view_new_with_model (GTK_TREE_MODEL (list));
+    g_object_unref (list);
+    gtk_widget_set_name (view, "cloud_files");
+    for (auto [title, column] : {std::pair {_("File"), COL_NAME}, std::pair {_("Saved"), COL_SAVED},
+                                 std::pair {_("Size"), COL_SIZE}})
+    {
+        auto renderer = gtk_cell_renderer_text_new ();
+        auto col = gtk_tree_view_column_new_with_attributes (title, renderer, "text", column, nullptr);
+        gtk_tree_view_column_set_expand (col, column == COL_NAME);
+        gtk_tree_view_append_column (GTK_TREE_VIEW (view), col);
+    }
+    g_signal_connect (view, "row-activated",
+                      G_CALLBACK (+[] (GtkTreeView*, GtkTreePath*, GtkTreeViewColumn*, GtkDialog *dialog)
+                      {
+                          gtk_dialog_response (dialog, GTK_RESPONSE_OK);
+                      }), dialog);
+    GtkTreeIter first;
+    auto selection = gtk_tree_view_get_selection (GTK_TREE_VIEW (view));
+    if (gtk_tree_model_get_iter_first (GTK_TREE_MODEL (list), &first))
+        gtk_tree_selection_select_iter (selection, &first);
+
+    auto scrolled = gtk_scrolled_window_new (nullptr, nullptr);
+    gtk_scrolled_window_set_shadow_type (GTK_SCROLLED_WINDOW (scrolled), GTK_SHADOW_IN);
+    gtk_container_add (GTK_CONTAINER (scrolled), view);
+    gtk_box_pack_start (GTK_BOX (box), scrolled, TRUE, TRUE, 0);
+    gtk_widget_show_all (box);
+
+    std::optional<std::string> result;
+    GtkTreeModel *model;
+    GtkTreeIter iter;
+    if (gtk_dialog_run (GTK_DIALOG (dialog)) == GTK_RESPONSE_OK &&
+        gtk_tree_selection_get_selected (selection, &model, &iter))
+    {
+        char *name = nullptr;
+        gtk_tree_model_get (model, &iter, COL_NAME, &name, -1);
+        result = name;
+        g_free (name);
+    }
+    gtk_widget_destroy (dialog);
+    return result;
+}
+
+/* Ask which folder on this computer to keep the file in. */
+static std::optional<std::string>
+choose_folder (GtkWindow *parent, const std::string& name)
+{
+    std::unique_ptr<char, decltype (&g_free)>
+        title {g_strdup_printf (_("Choose a Folder to Keep %s In"), name.c_str ()), g_free};
+    auto dialog = gtk_file_chooser_dialog_new (title.get (), parent, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
+                                               _("_Cancel"), GTK_RESPONSE_CANCEL,
+                                               _("_Select"), GTK_RESPONSE_ACCEPT, nullptr);
+    std::unique_ptr<char, decltype (&g_free)>
+        folder {gnc_get_default_directory (GNC_PREFS_GROUP_OPEN_SAVE), g_free};
+    if (folder && *folder)
+        gtk_file_chooser_set_current_folder (GTK_FILE_CHOOSER (dialog), folder.get ());
+    std::optional<std::string> result;
+    if (gtk_dialog_run (GTK_DIALOG (dialog)) == GTK_RESPONSE_ACCEPT)
+    {
+        std::unique_ptr<char, decltype (&g_free)>
+            chosen {gtk_file_chooser_get_filename (GTK_FILE_CHOOSER (dialog)), g_free};
+        if (chosen)
+            result = chosen.get ();
+    }
+    gtk_widget_destroy (dialog);
+    return result;
+}
+
+void
+gnc_file_cloud_open_from_cloud (GtkWindow *parent)
+{
+    std::shared_ptr<Store> store;
+    try
+    {
+        store = make_store ();
+    }
+    catch (const StoreError& error)
+    {
+        gnc_error_dialog (parent, "%s", error.what ());
+        return;
+    }
+    if (!store)
+    {
+        gnc_info_dialog (parent, "%s", _("Cloud saving is off. To open files from the cloud, turn it on "
+                                         "in Preferences, on the Cloud page."));
+        return;
+    }
+
+    sign_in_if_needed (parent);
+    std::vector<StoredFile> files;
+    try
+    {
+        files = run_waiting (parent, _("Getting the list of files from the cloud…"),
+                             [store] { return store->list (); });
+    }
+    catch (const std::exception& error)
+    {
+        gnc_warning_dialog (parent, "%s\n\n%s", _("GnuCash couldn't get the list of files from the cloud."),
+                            error.what ());
+        return;
+    }
+    if (files.empty ())
+    {
+        gnc_info_dialog (parent, "%s", _("There are no files in the cloud yet. A file goes there when you "
+                                         "save it with cloud saving on."));
+        return;
+    }
+
+    auto name = choose_cloud_file (parent, files);
+    if (!name)
+        return;
+    if (auto folder = choose_folder (parent, *name))
+        gnc_file_cloud_open_in_folder (parent, name->c_str (), folder->c_str ());
+}
+
+gboolean
+gnc_file_cloud_open_in_folder (GtkWindow *parent, const char *name, const char *folder)
+{
+    /* The name comes from the store, so it mustn't lead out of the folder. */
+    auto file_name = from_utf8 (name);
+    if (!*name || file_name != file_name.filename () || file_name == "." || file_name == ".." ||
+        std::string_view {name}.find_first_of ("/\\:") != std::string_view::npos)
+    {
+        gnc_error_dialog (parent, _("GnuCash can't keep a file named %s on this computer."), name);
+        return FALSE;
+    }
+    auto path = to_utf8 (from_utf8 (folder) / file_name);
+    /* Opening it as usual gets the version in the cloud: if this computer doesn't have the file, or has
+     * an older one. An older one goes into a history folder. */
+    return gnc_file_open_file (parent, path.c_str (), FALSE);
 }
 
 /* The Cloud page of Preferences. */

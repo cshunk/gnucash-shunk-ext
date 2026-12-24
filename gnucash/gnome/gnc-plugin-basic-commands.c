@@ -2,7 +2,7 @@
  * gnc-plugin-basic-commands.c --
  *
  * Copyright (C) 2005 David Hampton <hampton@employees.org>
- * Modified 2026-12-21 for gnucash-shunk-ext: cloud saving.
+ * Modified 2026-12-21 and 2026-12-24 for gnucash-shunk-ext: cloud saving.
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License as
@@ -70,6 +70,7 @@ static void gnc_plugin_basic_commands_main_window_page_changed(GncMainWindow *wi
 /* Command callbacks */
 static void gnc_main_window_cmd_file_new (GSimpleAction *simple, GVariant *parameter, gpointer user_data);
 static void gnc_main_window_cmd_file_open (GSimpleAction *simple, GVariant *parameter, gpointer user_data);
+static void gnc_main_window_cmd_file_open_cloud (GSimpleAction *simple, GVariant *parameter, gpointer user_data);
 static void gnc_main_window_cmd_file_save (GSimpleAction *simple, GVariant *parameter, gpointer user_data);
 static void gnc_main_window_cmd_file_save_as (GSimpleAction *simple, GVariant *parameter, gpointer user_data);
 static void gnc_main_window_cmd_file_revert (GSimpleAction *simple, GVariant *parameter, gpointer user_data);
@@ -104,6 +105,7 @@ static GActionEntry gnc_plugin_actions [] =
 {
     { "FileNewAction", gnc_main_window_cmd_file_new, NULL, NULL, NULL },
     { "FileOpenAction", gnc_main_window_cmd_file_open, NULL, NULL, NULL },
+    { "FileOpenCloudAction", gnc_main_window_cmd_file_open_cloud, NULL, NULL, NULL },
     { "FileSaveAction", gnc_main_window_cmd_file_save, NULL, NULL, NULL },
     { "FileSaveAsAction", gnc_main_window_cmd_file_save_as, NULL, NULL, NULL },
     { "FileRevertAction", gnc_main_window_cmd_file_revert, NULL, NULL, NULL },
@@ -375,6 +377,24 @@ gnc_main_window_cmd_file_open (GSimpleAction *simple,
 #else
     gnc_file_open (GTK_WINDOW(data->window));
 #endif
+    gnc_window_set_progressbar_window (NULL);
+}
+
+static void
+gnc_main_window_cmd_file_open_cloud (GSimpleAction *simple,
+                                     GVariant      *parameter,
+                                     gpointer       user_data)
+{
+    GncMainWindowActionData *data = user_data;
+
+    g_return_if_fail (data != NULL);
+
+    if (!gnc_main_window_all_finish_pending ())
+        return;
+
+    gnc_account_reset_convert_bayes_to_flat ();
+    gnc_window_set_progressbar_window (GNC_WINDOW(data->window));
+    gnc_file_cloud_open_from_cloud (GTK_WINDOW(data->window));
     gnc_window_set_progressbar_window (NULL);
 }
 

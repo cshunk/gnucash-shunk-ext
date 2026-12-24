@@ -138,6 +138,8 @@ private:
             if (auto result = intercept (request))
                 return *result;
 
+        if (auto query = request.path.find ('?'); query != request.path.npos)
+            return list (request.path.substr (0, query), request.path.substr (query + 1));
         auto path = decode (request.path);
         if (!path.starts_with ("/test-bucket/"))
             return error (404, "NoSuchBucket");
@@ -173,6 +175,53 @@ private:
             return error (404, "NoSuchKey");
         return {200, {{"ETag", it->second.etag}, {"x-amz-meta-gnc-md5", it->second.md5},
                       {"Last-Modified", "Fri, 01 Jan 2027 00:00:00 GMT"}}, it->second.content};
+    }
+
+    /* ListObjectsV2, with what S3Store asks for: a delimiter, keys encoded, and pages. */
+    Answer list (const std::string& path, const std::string& query)
+    {
+        if (path != "/test-bucket")
+            return error (404, "NoSuchBucket");
+        std::map<std::string, std::string> params;
+        size_t start = 0;
+        while (start <= query.size ())
+        {
+            auto end = std::min (query.find ('&', start), query.size ());
+            auto field = query.substr (start, end - start);
+            auto equals = field.find ('=');
+            params[field.substr (0, equals)] = equals == field.npos ? "" : decode (field.substr (equals + 1));
+            start = end + 1;
+        }
+        if (params["list-type"] != "2" || params["delimiter"] != "/" || params["encoding-type"] != "url")
+            return error (400, "InvalidArgument");
+        auto prefix = "/test-bucket/" + params["prefix"];
+        auto max_keys = std::stoul (params["max-keys"].empty () ? "1000" : params["max-keys"]);
+        auto& after = params["continuation-token"];
+
+        std::string contents, next;
+        size_t count = 0;
+        for (const auto& [key, object] : m_objects)
+        {
+            if (!key.starts_with (prefix) || key.find ('/', prefix.size ()) != key.npos ||
+                (!after.empty () && key <= after))
+                continue;
+            if (count++ == max_keys)
+                break;
+            next = key;
+            auto escaped = g_uri_escape_string (key.substr (13).c_str (), "/ ", FALSE);
+            std::string encoded {escaped};
+            /* As S3 does it. */
+            std::replace (encoded.begin (), encoded.end (), ' ', '+');
+            contents += "<Contents><Key>" + encoded + "</Key><LastModified>"
+                "2027-01-01T00:00:00.000Z</LastModified><ETag>" + object.etag + "</ETag><Size>" +
+                std::to_string (object.content.size ()) + "</Size></Contents>";
+            g_free (escaped);
+        }
+        auto truncated = count > max_keys;
+        return {200, {}, "<?xml version=\"1.0\"?>\n<ListBucketResult><Name>test-bucket</Name>" + contents +
+                "<IsTruncated>" + (truncated ? "true" : "false") + "</IsTruncated>" +
+                (truncated ? "<NextContinuationToken>" + next + "</NextContinuationToken>" : "") +
+                "</ListBucketResult>"};
     }
 
     static gboolean run (GThreadedSocketService*, GSocketConnection* connection, GObject*, gpointer data)

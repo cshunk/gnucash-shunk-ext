@@ -122,6 +122,22 @@ TEST_F (CloudSync, first_upload_needs_no_history)
     EXPECT_FALSE (desktop.cloud_is_newer ());
 }
 
+TEST_F (CloudSync, the_folder_store_lists_its_files_but_not_history)
+{
+    EXPECT_TRUE (store.list ().empty ());
+    write (desktop_file, "one");
+    desktop.push ();
+    write (desktop_file, "two!");
+    desktop.push ();
+    write (root / "cloud" / "a.gnucash.incoming", "half");
+
+    auto files = store.list ();
+    ASSERT_EQ (files.size (), 1u);
+    EXPECT_EQ (files[0].name, to_utf8 (name));
+    EXPECT_EQ (files[0].size, 4u);
+    EXPECT_TRUE (fs::exists (root / "cloud" / "history"));
+}
+
 TEST_F (CloudSync, changes_travel_both_ways)
 {
     write (desktop_file, "one");

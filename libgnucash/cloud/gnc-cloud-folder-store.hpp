@@ -37,6 +37,7 @@ public:
     explicit FolderStore (std::filesystem::path folder) : m_folder {std::move (folder)} {}
 
     std::string identity () const override;
+    std::vector<StoredFile> list () override;
     std::optional<Version> current (const std::string& name) override;
     Version download (const std::string& name, const std::filesystem::path& dest) override;
     void archive (const std::string& name, const std::string& history_name,

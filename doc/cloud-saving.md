@@ -147,10 +147,9 @@ Secrets and the Google sign-in are kept in the computer's credential storage, ne
 settings or files: Credential Manager on Windows, Keychain on macOS, and the Secret Service on Linux.
 So each computer needs its secret, or its own sign-in, entered once.
 
-To start on a second computer, set it up the same way. GnuCash can't yet choose a file from the bucket,
-so copy the file to the new computer once by hand, from the first computer or from the bucket, and open
-it there with **File > Open**. GnuCash sees that it is the same as the copy in the bucket, or gets the
-newer one, and keeps the two computers in step from then on.
+To start on a second computer, set it up the same way, then choose **File > Open from Cloud**. Choose the
+file, then a folder on this computer to keep it in. GnuCash downloads it there, opens it, and keeps the
+two computers in step from then on. After that, open it as you would any other file.
 
 ## Signing in with Google, after setup
 

@@ -20,6 +20,8 @@
 
 #include "gnc-cloud-folder-store.hpp"
 
+#include <algorithm>
+
 #include "gnc-cloud-files.hpp"
 
 namespace fs = std::filesystem;
@@ -60,6 +62,23 @@ std::string
 FolderStore::identity () const
 {
     return "folder:" + to_utf8 (m_folder);
+}
+
+std::vector<StoredFile>
+FolderStore::list ()
+{
+    check_reachable ();
+    std::vector<StoredFile> files;
+    for (const auto& entry : fs::directory_iterator {m_folder})
+    {
+        /* Not a file that upload() is still writing. */
+        if (!entry.is_regular_file () || entry.path ().extension () == ".incoming")
+            continue;
+        files.push_back ({to_utf8 (entry.path ().filename ()), file_modified (entry.path ()),
+                          entry.file_size ()});
+    }
+    std::sort (files.begin (), files.end (), [] (const auto& a, const auto& b) { return a.name < b.name; });
+    return files;
 }
 
 std::optional<Version>

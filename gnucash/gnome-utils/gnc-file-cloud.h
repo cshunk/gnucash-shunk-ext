@@ -61,6 +61,16 @@ gboolean gnc_file_cloud_query_upload (GtkWindow *parent, gboolean can_cancel);
  *  pending are found again the next time it is opened. */
 void gnc_file_cloud_forget (void);
 
+/** Let the user choose a file in the store and a folder on this computer for it, then open it there,
+ *  downloading it if needed. */
+void gnc_file_cloud_open_from_cloud (GtkWindow *parent);
+
+/** Open the store's file of that name in a folder on this computer, downloading it if this computer
+ *  doesn't have it there, or has an older version.
+ *
+ *  @return FALSE if it wasn't opened. */
+gboolean gnc_file_cloud_open_in_folder (GtkWindow *parent, const char *name, const char *folder);
+
 /** Set up the Cloud page of Preferences when it is shown. It is called by GtkBuilder. */
 void gnc_file_cloud_prefs_realize_cb (GtkWidget *page, gpointer dialog);
 

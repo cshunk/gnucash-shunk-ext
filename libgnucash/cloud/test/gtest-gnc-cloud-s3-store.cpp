@@ -196,6 +196,38 @@ TEST_F (S3, sending_the_same_again_is_not_a_change)
     EXPECT_EQ (store->upload (name, file ("two"), one.id).id, two.id);
 }
 
+TEST_F (S3, lists_the_files_in_the_folder_but_not_history)
+{
+    EXPECT_TRUE (store->list ().empty ());
+    auto one = store->upload (name, file ("one"), std::nullopt);
+    store->upload ("a.gnucash", file ("four"), std::nullopt);
+    store->archive (name, "old.gnucash", one.id);
+    /* Another folder, which shares the start of this one's name. */
+    auto settings_other = settings;
+    settings_other.folder += "x";
+    S3Store {settings_other, [this] { return credentials; }}.upload ("other.gnucash", file ("x"), std::nullopt);
+
+    auto files = store->list ();
+    /* Sorted byte by byte, so capitals come first. */
+    ASSERT_EQ (files.size (), 2u);
+    EXPECT_EQ (files[0].name, name);
+    EXPECT_EQ (files[0].size, 3u);
+    EXPECT_GT (files[0].modified, 1700000000);
+    EXPECT_EQ (files[1].name, "a.gnucash");
+    EXPECT_EQ (files[1].size, 4u);
+}
+
+TEST_F (S3, lists_more_files_than_fit_in_one_answer)
+{
+    auto source = file ("x");
+    for (int i = 0; i < 105; ++i)
+        store->upload ("file-" + std::to_string (1000 + i) + ".gnucash", source, std::nullopt);
+    auto files = store->list ();
+    ASSERT_EQ (files.size (), 105u);
+    EXPECT_EQ (files.front ().name, "file-1000.gnucash");
+    EXPECT_EQ (files.back ().name, "file-1104.gnucash");
+}
+
 TEST_F (S3, history_keeps_every_version)
 {
     auto one = store->upload (name, file ("one"), std::nullopt);

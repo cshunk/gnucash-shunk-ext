@@ -1,4 +1,5 @@
 <?xml version="1.0"?>
+<!-- Modified 2026-12-24 for gnucash-shunk-ext: Open from Cloud. -->
 <interface>
 
   <menu id="FilePlaceholder0">
@@ -13,6 +14,11 @@
       <attribute name="action">gnc-plugin-basic-commands-actions.FileOpenAction</attribute>
       <attribute name="accel">&lt;Primary&gt;o</attribute>
       <attribute name="tooltip" translatable="yes">Open an existing GnuCash file</attribute>
+    </item>
+    <item>
+      <attribute name="label" translatable="yes">Open from _Cloud…</attribute>
+      <attribute name="action">gnc-plugin-basic-commands-actions.FileOpenCloudAction</attribute>
+      <attribute name="tooltip" translatable="yes">Open a file that is saved in the cloud, and keep it on this computer too</attribute>
     </item>
   </menu>
 
