@@ -25,7 +25,6 @@
 #include <fstream>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -35,6 +34,7 @@
 #include <glib.h>
 
 #include "gnc-cloud-files.hpp"
+#include "gnc-cloud-http.hpp"
 
 namespace fs = std::filesystem;
 
@@ -45,6 +45,7 @@ namespace
 {
 
 using Kind = StoreError::Kind;
+using http::xml_element;
 
 constexpr const char* md5_header = "x-amz-meta-gnc-md5";
 constexpr const char* empty_sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -85,44 +86,6 @@ encode_path (const std::string& path)
         }
     }
     return result;
-}
-
-/* The content of the first such element in an S3 answer, which is simple enough for this. */
-std::string
-xml_element (const std::string& xml, const std::string& name)
-{
-    auto start = xml.find ("<" + name + ">");
-    if (start == xml.npos)
-        return {};
-    start += name.size () + 2;
-    auto end = xml.find ("</" + name + ">", start);
-    return end == xml.npos ? "" : xml.substr (start, end - start);
-}
-
-/* Check the endpoint, and return it without a slash at the end. */
-std::string
-checked_endpoint (const std::string& endpoint)
-{
-    std::unique_ptr<CURLU, decltype (&curl_url_cleanup)> url {curl_url (), curl_url_cleanup};
-    auto part = [&url] (CURLUPart which) -> std::string
-    {
-        char *text = nullptr;
-        if (curl_url_get (url.get (), which, &text, 0) != CURLUE_OK)
-            return {};
-        std::string result {text};
-        curl_free (text);
-        return result;
-    };
-    if (curl_url_set (url.get (), CURLUPART_URL, endpoint.c_str (), 0) != CURLUE_OK ||
-        part (CURLUPART_PATH) != "/" || !part (CURLUPART_QUERY).empty () ||
-        !part (CURLUPART_FRAGMENT).empty () || !part (CURLUPART_USER).empty ())
-        throw StoreError {Kind::failed, "The endpoint isn't a web address: " + endpoint};
-
-    auto scheme = part (CURLUPART_SCHEME), host = part (CURLUPART_HOST), port = part (CURLUPART_PORT);
-    auto is_here = host == "localhost" || host == "127.0.0.1" || host == "[::1]";
-    if (scheme != "https" && !(scheme == "http" && is_here))
-        throw StoreError {Kind::failed, "The endpoint must start with https://"};
-    return scheme + "://" + host + (port.empty () ? "" : ":" + port);
 }
 
 } // namespace
@@ -232,10 +195,8 @@ throw_file_error (const char* what, const fs::path& path)
 S3Store::S3Store (S3Settings settings, CredentialSource credentials)
     : m_settings {std::move (settings)}, m_credentials {std::move (credentials)}
 {
-    static std::once_flag once;
-    std::call_once (once, [] { curl_global_init (CURL_GLOBAL_DEFAULT); });
-
-    m_settings.endpoint = checked_endpoint (m_settings.endpoint);
+    http::init ();
+    m_settings.endpoint = http::checked_url (m_settings.endpoint, true);
     m_settings.folder = trim_slashes (m_settings.folder);
     auto& bucket = m_settings.bucket;
     if (bucket.size () < 3 || bucket.size () > 63 || !only_has (bucket, ".-") ||
@@ -287,23 +248,10 @@ S3Store::send_once (const Request& request) const
     auto url = m_settings.endpoint + request.path;
     auto signing = "aws:amz:" + m_settings.region + ":s3";
     auto user = credentials.key_id + ":" + credentials.secret;
-    curl_easy_setopt (curl, CURLOPT_URL, url.c_str ());
-    curl_easy_setopt (curl, CURLOPT_PROTOCOLS_STR, url.starts_with ("https:") ? "https" : "http");
+    http::set_common_options (curl, url, error, request.source ? 60L : 20L);
     curl_easy_setopt (curl, CURLOPT_AWS_SIGV4, signing.c_str ());
     curl_easy_setopt (curl, CURLOPT_USERPWD, user.c_str ());
     curl_easy_setopt (curl, CURLOPT_HTTPHEADER, headers.get ());
-    curl_easy_setopt (curl, CURLOPT_USERAGENT, "GnuCash");
-    curl_easy_setopt (curl, CURLOPT_NOSIGNAL, 1L);
-    curl_easy_setopt (curl, CURLOPT_ERRORBUFFER, error);
-#ifdef G_OS_WIN32
-    /* Trust what Windows trusts, wherever GnuCash is installed. */
-    curl_easy_setopt (curl, CURLOPT_SSL_OPTIONS, static_cast<long> (CURLSSLOPT_NATIVE_CA));
-#endif
-
-    /* Give up on a store that doesn't answer. A user may be waiting to open a file. */
-    curl_easy_setopt (curl, CURLOPT_CONNECTTIMEOUT, 10L);
-    curl_easy_setopt (curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
-    curl_easy_setopt (curl, CURLOPT_LOW_SPEED_TIME, request.source ? 60L : 20L);
 
     curl_easy_setopt (curl, CURLOPT_HEADERFUNCTION, receive_header);
     curl_easy_setopt (curl, CURLOPT_HEADERDATA, &transfer);

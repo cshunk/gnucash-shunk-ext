@@ -1,5 +1,10 @@
-<!-- Settings for cloud saving. Added 2026-12-23 for gnucash-shunk-ext. -->
+<!-- Settings for cloud saving. Added 2026-12-23 for gnucash-shunk-ext; sign-in with Google added
+     2026-12-24. -->
 <schemalist gettext-domain="@PROJECT_NAME@">
+  <enum id="org.gnucash.GnuCash.general.cloud.SignIn">
+    <value nick="access-key" value="0"/>
+    <value nick="google" value="1"/>
+  </enum>
   <schema id="org.gnucash.GnuCash.general.cloud" path="/org/gnucash/GnuCash/general/cloud/">
     <key name="enabled" type="b">
       <default>false</default>
@@ -26,10 +31,25 @@
       <summary>Folder in the bucket</summary>
       <description>The folder in the bucket that holds the files, or empty for the top of the bucket.</description>
     </key>
+    <key name="sign-in" enum="org.gnucash.GnuCash.general.cloud.SignIn">
+      <default>'access-key'</default>
+      <summary>How to sign in</summary>
+      <description>Either with an access key, or with Google, whose sign-in AWS exchanges for temporary credentials.</description>
+    </key>
     <key name="s3-access-key-id" type="s">
       <default>''</default>
       <summary>Access key ID</summary>
       <description>The ID of the access key used to sign in to the S3 service. Its secret is kept in the system's credential storage, not here.</description>
+    </key>
+    <key name="google-client-id" type="s">
+      <default>''</default>
+      <summary>Google client ID</summary>
+      <description>The client ID of the desktop app registered with Google for signing in. Its secret is kept in the system's credential storage, not here.</description>
+    </key>
+    <key name="aws-role-arn" type="s">
+      <default>''</default>
+      <summary>AWS role ARN</summary>
+      <description>The AWS role that a Google sign-in is exchanged for. It must let the user's Google account in.</description>
     </key>
   </schema>
 </schemalist>

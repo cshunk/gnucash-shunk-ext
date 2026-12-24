@@ -40,6 +40,7 @@
 #include "dialog-utils.h"
 #include "fake-s3-server.hpp"
 #include "gnc-cloud-files.hpp"
+#include "gnc-cloud-google-auth.hpp"
 #include "gnc-cloud-secrets.hpp"
 #include "gnc-commodity.h"
 #include "gnc-engine.h"
@@ -613,7 +614,16 @@ protected:
         catch (const gnc::cloud::SecretsError&)
         {
         }
-        for (auto key : {"enabled", "s3-endpoint", "s3-bucket", "s3-folder", "s3-access-key-id"})
+        for (auto name : {"google-client-secret:", "google-sign-in:"})
+            try
+            {
+                gnc::cloud::secrets::remove (name + client_id);
+            }
+            catch (const gnc::cloud::SecretsError&)
+            {
+            }
+        for (auto key : {"enabled", "s3-endpoint", "s3-bucket", "s3-folder", "s3-access-key-id", "sign-in",
+                         "google-client-id", "aws-role-arn"})
             gnc_prefs_reset (group, key);
     }
 
@@ -629,6 +639,7 @@ protected:
 
     static constexpr const char *group = "general.cloud";
     std::string key_id {"TESTKEY" + std::to_string (g_random_int ())};
+    std::string client_id {"test-" + std::to_string (g_random_int ()) + ".apps.googleusercontent.com"};
     FakeS3Server server;
 };
 
@@ -666,6 +677,28 @@ TEST_F (FileCloudS3, a_missing_secret_is_explained_and_nothing_is_sent)
     EXPECT_NE (answers.texts[1].find ("secret"), std::string::npos) << answers.texts[1];
     EXPECT_TRUE (gnc_file_cloud_is_pending ());
     EXPECT_TRUE (uploads ().empty ());
+}
+
+TEST_F (FileCloudS3, google_without_its_client_secret_is_explained_and_opens_no_browser)
+{
+    gnc_prefs_set_enum (group, "sign-in", 1);
+    gnc_prefs_set_string (group, "google-client-id", client_id.c_str ());
+    gnc_prefs_set_string (group, "aws-role-arn", "arn:aws:iam::000000000000:role/test");
+    write_book (local, "First");
+    answers.next = {GTK_RESPONSE_OK};
+    ASSERT_TRUE (open ());
+    ASSERT_FALSE (answers.texts.empty ());
+    for (const auto& text : answers.texts)
+        EXPECT_NE (text.find ("client secret"), std::string::npos) << text;
+
+    add_account (gnc_get_current_book (), "Added");
+    gnc_file_save (nullptr);
+    run_until ([] { return false; }, std::chrono::milliseconds {300});
+    EXPECT_FALSE (gnc_file_cloud_is_pending ());
+    EXPECT_TRUE (server.requests.empty ());
+    /* Only the sign-in in the browser would ask that. */
+    for (const auto& text : answers.texts)
+        EXPECT_EQ (text.find ("browser"), std::string::npos) << text;
 }
 
 TEST_F (FileCloudS3, turning_it_off_takes_effect_at_the_next_save)
@@ -755,6 +788,40 @@ TEST_F (CloudPrefsPage, the_connection_can_be_tested)
     gtk_button_clicked (get<GtkButton> ("cloud_test"));
     EXPECT_NE (text ("cloud_test_result").find ("can't use"), std::string::npos) << text ("cloud_test_result");
     EXPECT_NE (text ("cloud_test_result").find ("https"), std::string::npos);
+}
+
+TEST_F (CloudPrefsPage, keeps_the_google_client_secret_and_shows_the_sign_in)
+{
+    auto google = get<GtkToggleButton> ("pref/general.cloud/sign-in=google");
+    gtk_toggle_button_set_active (google, TRUE);
+    EXPECT_FALSE (gtk_widget_get_sensitive (get<GtkWidget> ("cloud_secret")));
+    EXPECT_TRUE (gtk_widget_get_sensitive (get<GtkWidget> ("cloud_google_sign_in")));
+    gtk_toggle_button_set_active (get<GtkToggleButton> ("pref/general.cloud/sign-in=access-key"), TRUE);
+    EXPECT_TRUE (gtk_widget_get_sensitive (get<GtkWidget> ("cloud_secret")));
+    EXPECT_FALSE (gtk_widget_get_sensitive (get<GtkWidget> ("cloud_google_sign_in")));
+
+    gtk_entry_set_text (get<GtkEntry> ("pref/general.cloud/google-client-id"), client_id.c_str ());
+    EXPECT_NE (text ("cloud_google_secret_status").find ("No client secret"), std::string::npos)
+        << text ("cloud_google_secret_status");
+    EXPECT_NE (text ("cloud_google_status").find ("Not signed in"), std::string::npos);
+
+    gtk_entry_set_text (get<GtkEntry> ("cloud_google_secret"), "test-client-secret");
+    gtk_button_clicked (get<GtkButton> ("cloud_save_google_secret"));
+    EXPECT_EQ (std::string {gtk_entry_get_text (get<GtkEntry> ("cloud_google_secret"))}, "");
+    EXPECT_NE (text ("cloud_google_secret_status").find ("is saved"), std::string::npos);
+    EXPECT_EQ (gnc::cloud::secrets::find ("google-client-secret:" + client_id), "test-client-secret");
+
+    /* A sign-in saved earlier, which signing out forgets. */
+    gnc::cloud::SavedSignIn::in_credential_storage (client_id).save
+        (R"({"refresh_token":"refresh-1","account_id":"1234567890","email":"user@example.com"})");
+    gtk_entry_set_text (get<GtkEntry> ("pref/general.cloud/google-client-id"), "");
+    gtk_entry_set_text (get<GtkEntry> ("pref/general.cloud/google-client-id"), client_id.c_str ());
+    EXPECT_NE (text ("cloud_google_status").find ("user@example.com (Google account ID 1234567890)"),
+               std::string::npos) << text ("cloud_google_status");
+    gtk_button_clicked (get<GtkButton> ("cloud_google_sign_out"));
+    EXPECT_NE (text ("cloud_google_status").find ("Not signed in"), std::string::npos)
+        << text ("cloud_google_status");
+    EXPECT_FALSE (gnc::cloud::secrets::find ("google-sign-in:" + client_id));
 }
 
 int

@@ -190,17 +190,34 @@
           </packing>
         </child>
         <child>
+          <object class="GtkRadioButton" id="pref/general.cloud/sign-in=access-key">
+            <property name="label" translatable="yes">Sign in with an access _key</property>
+            <property name="visible">True</property>
+            <property name="can-focus">True</property>
+            <property name="halign">start</property>
+            <property name="use-underline">True</property>
+            <property name="draw-indicator">True</property>
+            <property name="tooltip-text" translatable="yes">Use an access key from your S3 service. This works with most services.</property>
+          </object>
+          <packing>
+            <property name="left-attach">0</property>
+            <property name="top-attach">8</property>
+            <property name="width">2</property>
+          </packing>
+        </child>
+        <child>
           <object class="GtkLabel">
             <property name="visible">True</property>
             <property name="can-focus">False</property>
             <property name="halign">start</property>
+            <property name="margin-start">24</property>
             <property name="label" translatable="yes">_Access key ID</property>
             <property name="use-underline">True</property>
             <property name="mnemonic-widget">pref/general.cloud/s3-access-key-id</property>
           </object>
           <packing>
             <property name="left-attach">0</property>
-            <property name="top-attach">8</property>
+            <property name="top-attach">9</property>
           </packing>
         </child>
         <child>
@@ -213,7 +230,7 @@
           </object>
           <packing>
             <property name="left-attach">1</property>
-            <property name="top-attach">8</property>
+            <property name="top-attach">9</property>
           </packing>
         </child>
         <child>
@@ -221,13 +238,14 @@
             <property name="visible">True</property>
             <property name="can-focus">False</property>
             <property name="halign">start</property>
-            <property name="label" translatable="yes">Secret _access key</property>
+            <property name="margin-start">24</property>
+            <property name="label" translatable="yes">_Secret access key</property>
             <property name="use-underline">True</property>
             <property name="mnemonic-widget">cloud_secret</property>
           </object>
           <packing>
             <property name="left-attach">0</property>
-            <property name="top-attach">9</property>
+            <property name="top-attach">10</property>
           </packing>
         </child>
         <child>
@@ -258,7 +276,7 @@
           </object>
           <packing>
             <property name="left-attach">1</property>
-            <property name="top-attach">9</property>
+            <property name="top-attach">10</property>
           </packing>
         </child>
         <child>
@@ -273,7 +291,187 @@
           </object>
           <packing>
             <property name="left-attach">1</property>
-            <property name="top-attach">10</property>
+            <property name="top-attach">11</property>
+          </packing>
+        </child>
+        <child>
+          <object class="GtkRadioButton" id="pref/general.cloud/sign-in=google">
+            <property name="label" translatable="yes">Sign in with _Google</property>
+            <property name="visible">True</property>
+            <property name="can-focus">True</property>
+            <property name="halign">start</property>
+            <property name="use-underline">True</property>
+            <property name="draw-indicator">True</property>
+            <property name="group">pref/general.cloud/sign-in=access-key</property>
+            <property name="tooltip-text" translatable="yes">Sign in with your Google account in the browser, and let AWS exchange that for temporary credentials. This needs a Google client and an AWS role, which you set up yourself.</property>
+          </object>
+          <packing>
+            <property name="left-attach">0</property>
+            <property name="top-attach">12</property>
+            <property name="width">2</property>
+          </packing>
+        </child>
+        <child>
+          <object class="GtkLabel">
+            <property name="visible">True</property>
+            <property name="can-focus">False</property>
+            <property name="halign">start</property>
+            <property name="margin-start">24</property>
+            <property name="label" translatable="yes">Google _client ID</property>
+            <property name="use-underline">True</property>
+            <property name="mnemonic-widget">pref/general.cloud/google-client-id</property>
+          </object>
+          <packing>
+            <property name="left-attach">0</property>
+            <property name="top-attach">13</property>
+          </packing>
+        </child>
+        <child>
+          <object class="GtkEntry" id="pref/general.cloud/google-client-id">
+            <property name="visible">True</property>
+            <property name="can-focus">True</property>
+            <property name="hexpand">True</property>
+            <property name="width-chars">40</property>
+            <property name="tooltip-text" translatable="yes">The client ID of the desktop app that you registered with Google for GnuCash.</property>
+          </object>
+          <packing>
+            <property name="left-attach">1</property>
+            <property name="top-attach">13</property>
+          </packing>
+        </child>
+        <child>
+          <object class="GtkLabel">
+            <property name="visible">True</property>
+            <property name="can-focus">False</property>
+            <property name="halign">start</property>
+            <property name="margin-start">24</property>
+            <property name="label" translatable="yes">Client s_ecret</property>
+            <property name="use-underline">True</property>
+            <property name="mnemonic-widget">cloud_google_secret</property>
+          </object>
+          <packing>
+            <property name="left-attach">0</property>
+            <property name="top-attach">14</property>
+          </packing>
+        </child>
+        <child>
+          <object class="GtkBox">
+            <property name="visible">True</property>
+            <property name="can-focus">False</property>
+            <property name="spacing">6</property>
+            <child>
+              <object class="GtkEntry" id="cloud_google_secret">
+                <property name="visible">True</property>
+                <property name="can-focus">True</property>
+                <property name="hexpand">True</property>
+                <property name="visibility">False</property>
+                <property name="input-purpose">password</property>
+                <property name="tooltip-text" translatable="yes">The client secret that Google gave with the client ID. GnuCash keeps it only in this computer's credential storage.</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkButton" id="cloud_save_google_secret">
+                <property name="label" translatable="yes">Save Client Secret</property>
+                <property name="visible">True</property>
+                <property name="can-focus">True</property>
+                <property name="receives-default">False</property>
+                <property name="tooltip-text" translatable="yes">Keep the client secret in this computer's credential storage.</property>
+              </object>
+            </child>
+          </object>
+          <packing>
+            <property name="left-attach">1</property>
+            <property name="top-attach">14</property>
+          </packing>
+        </child>
+        <child>
+          <object class="GtkLabel" id="cloud_google_secret_status">
+            <property name="visible">True</property>
+            <property name="can-focus">False</property>
+            <property name="halign">start</property>
+            <property name="wrap">True</property>
+            <property name="max-width-chars">70</property>
+            <property name="xalign">0</property>
+            <property name="selectable">True</property>
+          </object>
+          <packing>
+            <property name="left-attach">1</property>
+            <property name="top-attach">15</property>
+          </packing>
+        </child>
+        <child>
+          <object class="GtkLabel">
+            <property name="visible">True</property>
+            <property name="can-focus">False</property>
+            <property name="halign">start</property>
+            <property name="margin-start">24</property>
+            <property name="label" translatable="yes">AWS _role ARN</property>
+            <property name="use-underline">True</property>
+            <property name="mnemonic-widget">pref/general.cloud/aws-role-arn</property>
+          </object>
+          <packing>
+            <property name="left-attach">0</property>
+            <property name="top-attach">16</property>
+          </packing>
+        </child>
+        <child>
+          <object class="GtkEntry" id="pref/general.cloud/aws-role-arn">
+            <property name="visible">True</property>
+            <property name="can-focus">True</property>
+            <property name="hexpand">True</property>
+            <property name="width-chars">40</property>
+            <property name="tooltip-text" translatable="yes">The ARN of the AWS role that lets your Google account use the bucket, such as arn:aws:iam::123456789012:role/name.</property>
+          </object>
+          <packing>
+            <property name="left-attach">1</property>
+            <property name="top-attach">16</property>
+          </packing>
+        </child>
+        <child>
+          <object class="GtkButtonBox">
+            <property name="visible">True</property>
+            <property name="can-focus">False</property>
+            <property name="spacing">6</property>
+            <property name="layout-style">start</property>
+            <child>
+              <object class="GtkButton" id="cloud_google_sign_in">
+                <property name="label" translatable="yes">Sign _In with Google</property>
+                <property name="visible">True</property>
+                <property name="can-focus">True</property>
+                <property name="receives-default">False</property>
+                <property name="use-underline">True</property>
+                <property name="tooltip-text" translatable="yes">Sign in with Google in the browser. This is needed once on each computer.</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkButton" id="cloud_google_sign_out">
+                <property name="label" translatable="yes">Sign _Out</property>
+                <property name="visible">True</property>
+                <property name="can-focus">True</property>
+                <property name="receives-default">False</property>
+                <property name="use-underline">True</property>
+                <property name="tooltip-text" translatable="yes">Forget the Google sign-in on this computer, and ask Google to end it.</property>
+              </object>
+            </child>
+          </object>
+          <packing>
+            <property name="left-attach">1</property>
+            <property name="top-attach">17</property>
+          </packing>
+        </child>
+        <child>
+          <object class="GtkLabel" id="cloud_google_status">
+            <property name="visible">True</property>
+            <property name="can-focus">False</property>
+            <property name="halign">start</property>
+            <property name="wrap">True</property>
+            <property name="max-width-chars">70</property>
+            <property name="xalign">0</property>
+            <property name="selectable">True</property>
+          </object>
+          <packing>
+            <property name="left-attach">1</property>
+            <property name="top-attach">18</property>
           </packing>
         </child>
         <child>
@@ -294,7 +492,7 @@
           </object>
           <packing>
             <property name="left-attach">0</property>
-            <property name="top-attach">11</property>
+            <property name="top-attach">19</property>
             <property name="width">2</property>
           </packing>
         </child>
@@ -310,7 +508,7 @@
           </object>
           <packing>
             <property name="left-attach">0</property>
-            <property name="top-attach">12</property>
+            <property name="top-attach">20</property>
             <property name="width">2</property>
           </packing>
         </child>

@@ -38,6 +38,8 @@
 #include "dialog-utils.h"
 #include "gnc-cloud-files.hpp"
 #include "gnc-cloud-folder-store.hpp"
+#include "gnc-cloud-google-auth.hpp"
+#include "gnc-cloud-google.hpp"
 #include "gnc-cloud-s3-store.hpp"
 #include "gnc-cloud-secrets.hpp"
 #include "gnc-cloud-sync.hpp"
@@ -102,6 +104,86 @@ secret_name (const std::string& key_id)
     return "s3-secret:" + key_id;
 }
 
+/* The name of a Google client's secret in the credential storage. */
+static std::string
+google_secret_name (const std::string& client_id)
+{
+    return "google-client-secret:" + client_id;
+}
+
+static bool
+uses_google ()
+{
+    return gnc_prefs_get_enum (prefs_group, "sign-in") == 1;
+}
+
+/* The Google sign-in for these settings. It is kept while they stay the same, so that its credentials
+ * are used again. Throws StoreError if the settings can't be used. */
+static std::shared_ptr<GoogleAuth>
+google_auth (const std::string& client_id, const std::string& role_arn, const std::string& region)
+{
+    static std::shared_ptr<GoogleAuth> s_auth;
+    if (client_id.empty ())
+        throw StoreError {StoreError::Kind::failed,
+                          _("No Google client ID has been set, in Preferences on the Cloud page.")};
+    if (role_arn.empty ())
+        throw StoreError {StoreError::Kind::failed,
+                          _("No AWS role has been set, in Preferences on the Cloud page.")};
+    std::optional<std::string> secret;
+    try
+    {
+        secret = secrets::find (google_secret_name (client_id));
+    }
+    catch (const SecretsError& error)
+    {
+        throw StoreError {StoreError::Kind::failed, error.what ()};
+    }
+    if (!secret)
+        throw StoreError {StoreError::Kind::failed,
+                          _("The Google client secret isn't saved on this computer. Enter it in "
+                            "Preferences, on the Cloud page.")};
+
+    GoogleAuth::Settings settings {{client_id, *secret}, role_arn, sts_url (region)};
+    if (s_auth)
+    {
+        const auto& old = s_auth->settings ();
+        if (old.client.id == client_id && old.client.secret == *secret && old.role_arn == role_arn &&
+            old.sts_url == settings.sts_url)
+            return s_auth;
+    }
+    s_auth = std::make_shared<GoogleAuth> (std::move (settings), SavedSignIn::in_credential_storage (client_id));
+    return s_auth;
+}
+
+static std::shared_ptr<GoogleAuth>
+google_auth_from_prefs ()
+{
+    return google_auth (pref_text ("google-client-id"), pref_text ("aws-role-arn"), pref_text ("s3-region"));
+}
+
+/* Credentials from the Google sign-in. They never open the browser, since they can be wanted at any
+ * time, such as for a queued save. */
+static S3Store::CredentialSource
+google_credentials ()
+{
+    auto auth = google_auth_from_prefs ();
+    return [auth] () -> S3Credentials
+    {
+        try
+        {
+            return auth->credentials ();
+        }
+        catch (const StoreError& error)
+        {
+            if (error.kind () != StoreError::Kind::not_signed_in)
+                throw;
+            throw StoreError {StoreError::Kind::not_signed_in,
+                              std::string {error.what ()} + ". " +
+                              _("Save the file to sign in with Google again.")};
+        }
+    };
+}
+
 /* The S3 store in the settings, whether or not cloud saving is on. Throws StoreError if the settings
  * can't be used. */
 static std::shared_ptr<Store>
@@ -109,6 +191,8 @@ make_s3_store ()
 {
     S3Settings settings {pref_text ("s3-endpoint"), pref_text ("s3-region"), pref_text ("s3-bucket"),
                          pref_text ("s3-folder")};
+    if (uses_google ())
+        return std::make_shared<S3Store> (std::move (settings), google_credentials ());
     auto key_id = pref_text ("s3-access-key-id");
     /* Read each time, so that a secret saved later is used, and the store can't outlive a removed one. */
     auto credentials = [key_id] () -> S3Credentials
@@ -231,6 +315,104 @@ run_waiting (GtkWindow *parent, const char *message, Function function)
         return result.wait_for (std::chrono::seconds {0}) == std::future_status::ready;
     });
     return result.get ();
+}
+
+/* The answer that opens the browser again. */
+constexpr int open_again = 1;
+
+/* Sign in with Google in the browser, while the user waits. Returns false, with the reason, if that
+ * didn't happen. */
+static bool
+browser_sign_in (GtkWindow *parent, GoogleAuth& auth, std::string& reason)
+{
+    std::unique_ptr<BrowserSignIn> sign_in;
+    try
+    {
+        sign_in = std::make_unique<BrowserSignIn> (auth.settings ().client);
+    }
+    catch (const StoreError& error)
+    {
+        reason = error.what ();
+        return false;
+    }
+    auto open = [parent, &sign_in]
+    {
+        GError *error = nullptr;
+        if (!gtk_show_uri_on_window (parent, sign_in->url ().c_str (), GDK_CURRENT_TIME, &error))
+        {
+            PWARN ("Cannot open the browser: %s", error ? error->message : "");
+            g_clear_error (&error);
+        }
+    };
+    open ();
+    auto result = std::async (std::launch::async, [&sign_in]
+    {
+        return sign_in->finish (std::chrono::minutes {5});
+    });
+
+    auto dialog = gtk_message_dialog_new (parent, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_NONE,
+                                          "%s", _("Sign in with Google in your browser."));
+    gtk_message_dialog_format_secondary_text
+        (GTK_MESSAGE_DIALOG (dialog), "%s",
+         _("GnuCash goes on when you have signed in. If no browser page opened, choose Open Browser "
+           "Again."));
+    gtk_dialog_add_buttons (GTK_DIALOG (dialog), _("_Cancel"), GTK_RESPONSE_CANCEL,
+                            _("_Open Browser Again"), open_again, nullptr);
+    auto check = [] (gpointer data) -> gboolean
+    {
+        auto pair = static_cast<std::pair<GtkDialog*, std::future<GoogleTokens>*>*> (data);
+        if (pair->second->wait_for (std::chrono::seconds {0}) == std::future_status::ready)
+            gtk_dialog_response (pair->first, GTK_RESPONSE_OK);
+        return G_SOURCE_CONTINUE;
+    };
+    std::pair<GtkDialog*, std::future<GoogleTokens>*> watched {GTK_DIALOG (dialog), &result};
+    auto timer = g_timeout_add (200, check, &watched);
+    int response;
+    while ((response = gtk_dialog_run (GTK_DIALOG (dialog))) == open_again)
+        open ();
+    g_source_remove (timer);
+    gtk_widget_destroy (dialog);
+    if (response != GTK_RESPONSE_OK)
+        sign_in->cancel ();
+
+    try
+    {
+        auth.signed_in (result.get ());
+        return true;
+    }
+    catch (const StoreError& error)
+    {
+        reason = error.what ();
+        return false;
+    }
+}
+
+/* Before something that the user asked for, sign in with Google, in the browser if that is needed.
+ * A failure is left for the request itself to report. Never call it for a queued save. */
+static void
+sign_in_if_needed (GtkWindow *parent, bool even_if_off = false)
+{
+    if (g_getenv ("GNC_CLOUD_TEST_FOLDER") || !uses_google () ||
+        !(even_if_off || gnc_prefs_get_bool (prefs_group, "enabled")))
+        return;
+    std::shared_ptr<GoogleAuth> auth;
+    try
+    {
+        auth = google_auth_from_prefs ();
+        if (auth->has_sign_in ())
+        {
+            run_waiting (parent, _("Signing in…"), [auth] { auth->credentials (); });
+            return;
+        }
+    }
+    catch (const StoreError& error)
+    {
+        if (!auth || error.kind () != StoreError::Kind::not_signed_in)
+            return;
+    }
+    std::string reason;
+    if (!browser_sign_in (parent, *auth, reason))
+        PWARN ("Not signed in with Google: %s", reason.c_str ());
 }
 
 static void
@@ -367,6 +549,9 @@ conflict_response (GtkWidget *dialog, int response, gpointer)
         switch_to_cloud_version ();
     else if (response == keep_local)
     {
+        sign_in_if_needed (gnc_ui_get_main_window (nullptr));
+        if (!s_uploader)
+            return;
         s_uploader->upload_now (now (), true);
         uploader_changed ();
     }
@@ -473,6 +658,8 @@ book_saved (QofSession *session, gpointer)
         follow (path);
     if (!s_uploader)
         return;
+    if (!s_auto_save)
+        sign_in_if_needed (gnc_ui_get_main_window (nullptr));
     s_uploader->saved (s_auto_save, now ());
     uploader_changed ();
 }
@@ -527,6 +714,7 @@ gnc_file_cloud_save_now (void)
 {
     if (!s_uploader)
         return;
+    sign_in_if_needed (gnc_ui_get_main_window (nullptr));
     s_uploader->upload_now (now ());
     uploader_changed ();
 }
@@ -553,6 +741,7 @@ gnc_file_cloud_fetch_newer (GtkWindow *parent, const char *path_text, gboolean i
         if (is_readonly && fs::exists (lock))
             return TRUE;
 
+        sign_in_if_needed (parent);
         Sync sync {*store, path, state_dir ()};
         auto fetched = run_waiting (parent, _("Getting the latest version from the cloud…"),
                                     [&sync] () -> std::optional<Sync::FetchResult>
@@ -646,6 +835,7 @@ gnc_file_cloud_query_upload (GtkWindow *parent, gboolean can_cancel)
             auto choice = query_conflict (parent, can_cancel);
             if (choice == keep_local)
             {
+                sign_in_if_needed (parent);
                 s_uploader->upload_now (now (), true);
                 continue;
             }
@@ -692,6 +882,7 @@ gnc_file_cloud_query_upload (GtkWindow *parent, gboolean can_cancel)
             uploader_changed ();
             return FALSE;
         }
+        sign_in_if_needed (parent);
         if (s_uploader)
             s_uploader->upload_now (now ());
     }
@@ -724,14 +915,32 @@ page_label (GtkWidget *page, const char *name)
     return GTK_LABEL (find_named (page, name));
 }
 
-/* The access key ID on the page. It can be ahead of the setting, which is updated after each change. */
+/* An entry's text on the page. It can be ahead of the setting, which is updated after each change. */
+static std::string
+page_text (GtkWidget *page, const char *name)
+{
+    std::unique_ptr<char, decltype (&g_free)> text {
+        g_strdup (gtk_entry_get_text (GTK_ENTRY (find_named (page, name)))), g_free};
+    return g_strstrip (text.get ());
+}
+
 static std::string
 page_key_id (GtkWidget *page)
 {
-    std::unique_ptr<char, decltype (&g_free)> text {
-        g_strdup (gtk_entry_get_text (GTK_ENTRY (find_named (page, "pref/general.cloud/s3-access-key-id")))),
-        g_free};
-    return g_strstrip (text.get ());
+    return page_text (page, "pref/general.cloud/s3-access-key-id");
+}
+
+static std::string
+page_client_id (GtkWidget *page)
+{
+    return page_text (page, "pref/general.cloud/google-client-id");
+}
+
+static std::shared_ptr<GoogleAuth>
+page_google_auth (GtkWidget *page)
+{
+    return google_auth (page_client_id (page), page_text (page, "pref/general.cloud/aws-role-arn"),
+                        page_text (page, "pref/general.cloud/s3-region"));
 }
 
 /* Say whether there is a secret for the access key on the page. */
@@ -781,6 +990,130 @@ save_secret_cb (GtkButton*, GtkWidget *page)
     }
 }
 
+/* Say whether there is a client secret, and who is signed in with Google. */
+static void
+show_google_status (GtkWidget *page)
+{
+    auto secret_status = page_label (page, "cloud_google_secret_status");
+    auto status = page_label (page, "cloud_google_status");
+    auto client_id = page_client_id (page);
+    if (client_id.empty ())
+    {
+        gtk_label_set_text (secret_status, _("Enter the Google client ID, then its secret."));
+        gtk_label_set_text (status, "");
+        return;
+    }
+    try
+    {
+        gtk_label_set_text (secret_status, secrets::find (google_secret_name (client_id))
+                            ? _("The client secret is saved on this computer.")
+                            : _("No client secret is saved on this computer for this client ID."));
+        /* Only to read the saved sign-in, which needs nothing else. */
+        GoogleAuth saved {{{client_id, {}}, {}, {}}, SavedSignIn::in_credential_storage (client_id)};
+        if (auto account = saved.account ())
+        {
+            std::unique_ptr<char, decltype (&g_free)>
+                text {g_strdup_printf (_("Signed in with Google on this computer as %s (Google account "
+                                         "ID %s)."), account->email.c_str (), account->id.c_str ()),
+                      g_free};
+            gtk_label_set_text (status, text.get ());
+        }
+        else
+            gtk_label_set_text (status, _("Not signed in with Google on this computer."));
+    }
+    catch (const std::exception& error)
+    {
+        gtk_label_set_text (status, error.what ());
+    }
+}
+
+static void
+save_google_secret_cb (GtkButton*, GtkWidget *page)
+{
+    auto entry = GTK_ENTRY (find_named (page, "cloud_google_secret"));
+    std::string secret = gtk_entry_get_text (entry);
+    auto client_id = page_client_id (page);
+    if (client_id.empty () || secret.empty ())
+    {
+        gtk_label_set_text (page_label (page, "cloud_google_secret_status"),
+                            _("Enter the client ID and its secret first."));
+        return;
+    }
+    try
+    {
+        secrets::store (google_secret_name (client_id), secret);
+        gtk_entry_set_text (entry, "");
+        show_google_status (page);
+    }
+    catch (const SecretsError& error)
+    {
+        gtk_label_set_text (page_label (page, "cloud_google_secret_status"), error.what ());
+    }
+}
+
+static void
+google_sign_in_cb (GtkButton*, GtkWidget *page)
+{
+    auto window = GTK_WINDOW (gtk_widget_get_toplevel (page));
+    std::string reason;
+    try
+    {
+        auto auth = page_google_auth (page);
+        if (browser_sign_in (window, *auth, reason))
+            /* Find out now whether AWS lets this account in. */
+            run_waiting (window, _("Signing in…"), [auth] { auth->credentials (); });
+    }
+    catch (const StoreError& error)
+    {
+        reason = error.what ();
+    }
+    show_google_status (page);
+    if (!reason.empty ())
+    {
+        auto status = page_label (page, "cloud_google_status");
+        auto text = std::string {gtk_label_get_text (status)} + "\n" + reason;
+        gtk_label_set_text (status, text.c_str ());
+    }
+}
+
+static void
+google_sign_out_cb (GtkButton*, GtkWidget *page)
+{
+    auto client_id = page_client_id (page);
+    try
+    {
+        page_google_auth (page)->sign_out ();
+    }
+    catch (const StoreError&)
+    {
+        /* Without the whole setup, Google can't be told, but the sign-in can still be forgotten. */
+        try
+        {
+            if (!client_id.empty ())
+                SavedSignIn::in_credential_storage (client_id).remove ();
+        }
+        catch (const StoreError& error)
+        {
+            PWARN ("Cannot forget the sign-in: %s", error.what ());
+        }
+    }
+    show_google_status (page);
+}
+
+/* Only the chosen way of signing in can be changed. */
+static void
+show_sign_in_choice (GtkWidget *page)
+{
+    auto google = gtk_toggle_button_get_active
+        (GTK_TOGGLE_BUTTON (find_named (page, "pref/general.cloud/sign-in=google")));
+    for (auto name : {"pref/general.cloud/s3-access-key-id", "cloud_secret", "cloud_save_secret"})
+        gtk_widget_set_sensitive (find_named (page, name), !google);
+    for (auto name : {"pref/general.cloud/google-client-id", "cloud_google_secret",
+                      "cloud_save_google_secret", "pref/general.cloud/aws-role-arn",
+                      "cloud_google_sign_in", "cloud_google_sign_out"})
+        gtk_widget_set_sensitive (find_named (page, name), google);
+}
+
 static void
 test_connection_cb (GtkButton*, GtkWidget *page)
 {
@@ -788,6 +1121,7 @@ test_connection_cb (GtkButton*, GtkWidget *page)
     std::string text;
     try
     {
+        sign_in_if_needed (GTK_WINDOW (gtk_widget_get_toplevel (page)), true);
         auto store = make_s3_store ();
         /* Any name will do: what matters is whether the bucket answers. */
         run_waiting (GTK_WINDOW (gtk_widget_get_toplevel (page)), _("Checking the connection…"),
@@ -812,4 +1146,18 @@ gnc_file_cloud_prefs_realize_cb (GtkWidget *page, gpointer)
     g_signal_connect_swapped (find_named (page, "pref/general.cloud/s3-access-key-id"), "changed",
                               G_CALLBACK (show_secret_status), page);
     show_secret_status (page);
+
+    g_signal_connect (find_named (page, "cloud_save_google_secret"), "clicked",
+                      G_CALLBACK (save_google_secret_cb), page);
+    g_signal_connect (find_named (page, "cloud_google_secret"), "activate",
+                      G_CALLBACK (+[] (GtkEntry*, GtkWidget *page) { save_google_secret_cb (nullptr, page); }),
+                      page);
+    g_signal_connect (find_named (page, "cloud_google_sign_in"), "clicked", G_CALLBACK (google_sign_in_cb), page);
+    g_signal_connect (find_named (page, "cloud_google_sign_out"), "clicked", G_CALLBACK (google_sign_out_cb), page);
+    g_signal_connect_swapped (find_named (page, "pref/general.cloud/google-client-id"), "changed",
+                              G_CALLBACK (show_google_status), page);
+    g_signal_connect_swapped (find_named (page, "pref/general.cloud/sign-in=google"), "toggled",
+                              G_CALLBACK (show_sign_in_choice), page);
+    show_google_status (page);
+    show_sign_in_choice (page);
 }
