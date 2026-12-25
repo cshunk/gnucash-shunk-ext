@@ -1,4 +1,5 @@
 # CMakeLists.txt for gnucash/
+# Modified 2026-12-24 for gnucash-shunk-ext: gnucash-cli's --categorize check command.
 
 # Preparations for macro add_gschema_targets and gschemas.compiled target
 set(SCHEMADIR_BUILD ${DATADIR_BUILD}/glib-2.0/schemas)
@@ -47,6 +48,7 @@ else()
 endif()
 
 set(gnucash_noinst_HEADERS
+    gnucash-categorize-check.hpp
     gnucash-commands.hpp
     gnucash-core-app.hpp
     gnucash-locale-platform.h
@@ -117,6 +119,7 @@ target_link_libraries (gnucash
 )
 
 set(gnucash_cli_SOURCES
+    gnucash-categorize-check.cpp
     gnucash-cli.cpp
     gnucash-commands.cpp
     gnucash-core-app.cpp
@@ -144,6 +147,7 @@ add_dependencies (gnucash-cli gnucash)
 target_compile_definitions(gnucash-cli PRIVATE -DG_LOG_DOMAIN=\"gnc.bin\")
 
 target_link_libraries (gnucash-cli
+   gnc-categorize-book
    gnc-app-utils
    gnc-engine gnc-core-utils gnucash-guile gnc-report
    ${GUILE_LDFLAGS} PkgConfig::GLIB2
@@ -274,7 +278,7 @@ install(FILES ${ENVIRONMENT_FILE_DIR}/environment DESTINATION
 
 
 set_local_dist(gnucash_DIST_local CMakeLists.txt environment.in generate-gnc-script
-    gnucash.cpp gnucash-commands.cpp gnucash-cli.cpp gnucash-core-app.cpp
+    gnucash.cpp gnucash-categorize-check.cpp gnucash-commands.cpp gnucash-cli.cpp gnucash-core-app.cpp
     gnucash-locale-macos.mm gnucash-locale-windows.c gnucash.rc.in
     gnucash-valgrind.in gnucash-manifest.rc gnucash-utf8.manifest
     ${gnucash_GRESOURCES}

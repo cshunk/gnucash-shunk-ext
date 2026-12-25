@@ -1,3 +1,4 @@
+<!-- Modified 2026-12-24 for gnucash-shunk-ext: the categorizer-settings key. -->
 <schemalist gettext-domain="@PROJECT_NAME@">
   <schema id="org.gnucash.GnuCash.dialogs.import.generic" path="/org/gnucash/GnuCash/dialogs/import/generic/">
     <key name="enable-skip" type="b">
@@ -14,6 +15,11 @@
       <default>true</default>
       <summary>Use bayesian matching</summary>
       <description>Enables bayesian matching when matching imported transaction against existing transactions. Otherwise a less sophisticated rule-based matching mechanism will be used.</description>
+    </key>
+    <key name="categorizer-settings" type="s">
+      <default>''</default>
+      <summary>The local categorizer's settings file</summary>
+      <description>The path of a JSON file with rules for suggesting categories for imported transactions: keywords, business names and patterns for accounts. Empty for none.</description>
     </key>
     <key name="match-threshold" type="d">
       <default>1.0</default>

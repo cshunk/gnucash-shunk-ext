@@ -15,6 +15,8 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, see <https://www.gnu.org/licenses/>
+ *
+ * Modified 2026-12-24 for gnucash-shunk-ext: the --categorize check command.
  */
 #include <config.h>
 
@@ -24,6 +26,7 @@
 #endif
 
 #include "gnucash-commands.hpp"
+#include "gnucash-categorize-check.hpp"
 #include "gnucash-core-app.hpp"
 
 #include <glib/gi18n.h>
@@ -62,6 +65,10 @@ namespace Gnucash {
         boost::optional <std::string> m_report_name;
         boost::optional <std::string> m_export_type;
         boost::optional <std::string> m_output_file;
+
+        boost::optional <std::string> m_categorize_cmd;
+        boost::optional <std::string> m_categorizer_settings;
+        int m_months = 3;
     };
 
 }
@@ -119,6 +126,19 @@ may be specified to describe some saved options.\n"
      _("Output file for report\n"));
     m_opt_desc_display->add (report_options);
     m_opt_desc_all.add (report_options);
+
+    bpo::options_description categorize_options(_("Categorization Options"));
+    categorize_options.add_options()
+    ("categorize", bpo::value (&m_categorize_cmd),
+     _("Execute categorization related commands. The following command is supported.\n\n"
+       "  check: \tMeasure how well the local categorizer suggests categories for the recent transactions "
+       "in the given GnuCash datafile, using only older ones. Prints only counts, and changes nothing.\n"))
+    ("categorizer-settings", bpo::value (&m_categorizer_settings),
+     _("The local categorizer's settings file, for the check command\n"))
+    ("months", bpo::value (&m_months)->default_value (3),
+     _("How many months of recent transactions the check command tests\n"));
+    m_opt_desc_display->add (categorize_options);
+    m_opt_desc_all.add (categorize_options);
 
 }
 
@@ -211,6 +231,26 @@ Gnucash::GnucashCli::start ([[maybe_unused]] int argc, [[maybe_unused]] char **a
                       << *m_opt_desc_display.get();
             return 1;
         }
+    }
+
+    if (m_categorize_cmd)
+    {
+        if (*m_categorize_cmd != "check")
+        {
+            std::cerr << bl::format (std::string{_("Unknown categorize command '{1}'")}) % *m_categorize_cmd << "\n\n"
+                      << *m_opt_desc_display.get();
+            return 1;
+        }
+        if (!m_file_to_load || m_file_to_load->empty())
+        {
+            std::cerr << _("Missing data file parameter") << "\n\n"
+                      << *m_opt_desc_display.get() << std::endl;
+            return 1;
+        }
+        std::optional<std::string> settings;
+        if (m_categorizer_settings)
+            settings = *m_categorizer_settings;
+        return Gnucash::check_categorizer (*m_file_to_load, m_months, settings);
     }
 
     std::cerr << _("Missing command or option") << "\n\n"

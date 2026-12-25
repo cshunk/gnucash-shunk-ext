@@ -155,6 +155,7 @@ gnucash/gnome-utils/dialog-utils.c
 gnucash/gnome-utils/gnc-account-sel.c
 gnucash/gnome-utils/gnc-amount-edit.c
 gnucash/gnome-utils/gnc-autosave.c
+gnucash/gnome-utils/gnc-categorize-prefs.cpp
 gnucash/gnome-utils/gnc-cell-renderer-label.c
 gnucash/gnome-utils/gnc-cell-renderer-text-flag.c
 gnucash/gnome-utils/gnc-cell-renderer-text-view.c
@@ -214,6 +215,7 @@ gnucash/gnome-utils/print-session.c
 gnucash/gnome-utils/search-param.c
 gnucash/gnome-utils/tree-view-utils.c
 gnucash/gnome-utils/window-main-summarybar.c
+gnucash/gnucash-categorize-check.cpp
 gnucash/gnucash-cli.cpp
 gnucash/gnucash-commands.cpp
 gnucash/gnucash-core-app.cpp
@@ -625,6 +627,7 @@ libgnucash/backend/xml/sixtp-dom-parsers.cpp
 libgnucash/backend/xml/sixtp-stack.cpp
 libgnucash/backend/xml/sixtp-to-dom-parser.cpp
 libgnucash/backend/xml/sixtp-utils.cpp
+libgnucash/categorize/gnc-categorize-book.cpp
 libgnucash/categorize/gnc-categorize-settings.cpp
 libgnucash/categorize/gnc-categorize-text.cpp
 libgnucash/categorize/gnc-local-categorizer.cpp

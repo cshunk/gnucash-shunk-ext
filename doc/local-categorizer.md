@@ -2,14 +2,21 @@
 
 *gnucash-shunk-ext, 2026-12-24.* The local categorizer suggests categories for imported transactions
 on your own computer, without asking an online service. It isn't yet connected to the import window,
-so this file isn't used by GnuCash yet. It describes the settings file, so that you can prepare one.
+so its suggestions don't appear there yet. You can prepare a settings file, choose it in
+**Edit > Preferences > Import** (*Local categorizer settings file*), and measure how well it would do
+with `gnucash-cli` (see the end of this page).
 
 A transaction's *category* is the account on its other side, such as `Expenses:Groceries`.
 
 ## How it decides
 
 It looks at the bank's text for each transaction: the description, plus the memo if there is one.
+For OFX and QFX imports, the memo is the bank's `MEMO`, which GnuCash keeps in the transaction's notes.
 Spaces and capital letters don't count, so `WALMART  STORE` and `Walmart Store` are the same.
+
+It learns from your past transactions with two splits, seen from the bank or card side: those between
+a bank, cash, card, asset or liability account and an income or expense account, and transfers
+involving the account being imported into. Imbalance and Orphan accounts are never suggested.
 
 It tries these methods in turn, the fastest first:
 
@@ -63,3 +70,21 @@ Mistakes, such as an account that doesn't exist, are reported, and the rest of t
 used.
 
 When the file changes, the remembered entries are forgotten, so that your new rules take effect.
+
+The remembered entries are kept on each computer, in the `categorize` folder of GnuCash's user data
+folder, one file per book.
+
+## Measuring it on your book
+
+`gnucash-cli` can show how well the local categorizer would have done on your recent transactions:
+
+```
+gnucash-cli --categorize check --months 3 --categorizer-settings rules.json mybook.gnucash
+```
+
+It hides the categories of the last 3 months' transactions (`--months`), and suggests each from older
+transactions only, counting each as accepted before going on to the next. It prints how many
+suggestions were used and right, used and wrong, below the threshold, or missing, for all of them and
+for those from OFX or QFX imports, with counts by method and the time taken. It prints only counts,
+never your transactions. It opens the book read-only and changes nothing, and it doesn't use or change
+the remembered entries.

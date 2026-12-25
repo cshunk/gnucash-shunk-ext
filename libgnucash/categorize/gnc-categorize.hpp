@@ -59,6 +59,9 @@ struct Suggestion
     double certainty = 0;
     /** A short explanation for the user, already translated. */
     std::string reason;
+    /** Which method gave it, untranslated, for counting: "remembered", "same-text", "business",
+     *  "pattern", "long-token", "keyword", and later "claude". */
+    std::string method;
 };
 
 /** A way of choosing categories. The local categorizer is one; Claude will be another. */

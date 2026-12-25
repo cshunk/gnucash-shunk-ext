@@ -1,0 +1,82 @@
+/********************************************************************\
+ * gnc-categorize-book.hpp -- What the categorizers need from a     *
+ *                            GnuCash book.                         *
+ *                                                                  *
+ * Copyright (C) 2026 the gnucash-shunk-ext authors                 *
+ *                                                                  *
+ * This program is free software; you can redistribute it and/or    *
+ * modify it under the terms of the GNU General Public License as   *
+ * published by the Free Software Foundation; either version 2 of   *
+ * the License, or (at your option) any later version.              *
+ *                                                                  *
+ * This program is distributed in the hope that it will be useful,  *
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of   *
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the    *
+ * GNU General Public License for more details.                     *
+ *                                                                  *
+ * You should have received a copy of the GNU General Public License*
+ * along with this program; if not, see                             *
+ * <https://www.gnu.org/licenses/>                                  *
+\********************************************************************/
+
+#ifndef GNC_CATEGORIZE_BOOK_HPP
+#define GNC_CATEGORIZE_BOOK_HPP
+
+#include <filesystem>
+#include <limits>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <Account.h>
+#include <Split.h>
+#include <Transaction.h>
+#include <qof.h>
+
+#include "gnc-categorize.hpp"
+
+namespace gnc::categorize
+{
+
+/** The memo that GnuCash's OFX and QFX import keeps in a transaction's notes, after "|Memo:". The
+ *  rest of the notes, such as the bank's id for the transaction, differs for every transaction, so
+ *  it is never used. Empty if there is none. */
+std::string ofx_memo (const char* notes);
+
+/** The bank's text for a transaction, as seen from one of its splits: the description, and as memo
+ *  the OFX memo from the notes, or else the split's memo if it isn't just the description again. */
+Entry entry_of (const Split* bank_split);
+
+/** The full names of all the book's accounts. */
+std::vector<std::string> account_names (QofBook* book);
+
+/** The book's account separator, such as ":". */
+std::string account_separator ();
+
+/** A transaction seen from the bank side: its bank split, and the category on the other side. */
+struct BankView
+{
+    Split* bank_split = nullptr;
+    Account* category = nullptr;
+};
+
+/** How a transaction looks from the bank side, for an import into the account importing_into.
+ *
+ *  Only transactions with exactly two splits, not voided, count. If one side is a bank, cash, card,
+ *  asset or liability account and the other an income or expense account, the bank side is the
+ *  first. If both are bank-like (a transfer or card payment), it counts only when one side is
+ *  importing_into, which is the bank side. Imbalance and Orphan accounts are never a category. */
+std::optional<BankView> bank_view (Transaction* trans, const Account* importing_into);
+
+/** The book's past transactions posted before a time, for importing into an account (nullptr for
+ *  none, which leaves out transfers between bank-like accounts). */
+std::vector<PastTransaction> past_transactions (QofBook* book, const Account* importing_into,
+                                                time64 before = std::numeric_limits<time64>::max ());
+
+/** Where the remembered entries for a book are kept: categorize/<book id>.json in GnuCash's user data
+ *  folder, on this computer only. */
+std::filesystem::path remembered_file (QofBook* book);
+
+} // namespace gnc::categorize
+
+#endif

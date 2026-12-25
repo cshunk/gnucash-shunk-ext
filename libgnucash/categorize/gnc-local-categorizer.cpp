@@ -257,7 +257,7 @@ LocalCategorizer::remembered (const std::string& stripped) const
     auto answer = m_remembered.find (stripped);
     if (!answer || !m_accounts.contains (answer->account))
         return std::nullopt;
-    return Suggestion {answer->account, answer->certainty, answer->reason};
+    return Suggestion {answer->account, answer->certainty, answer->reason, "remembered"};
 }
 
 std::optional<Suggestion>
@@ -270,7 +270,8 @@ LocalCategorizer::same_entry (const std::string& stripped) const
     return Suggestion {account, 1.0,
                        message (ngettext ("The same text as %lu earlier transaction",
                                           "The same text as %lu earlier transactions", count),
-                                (unsigned long) count)};
+                                (unsigned long) count),
+                       "same-text"};
 }
 
 std::optional<Suggestion>
@@ -281,7 +282,8 @@ LocalCategorizer::business (const std::string& stripped) const
     });
     if (!rule)
         return std::nullopt;
-    return Suggestion {rule->account, 1.0, message (_("Contains the business name “%s”"), rule->text.c_str ())};
+    return Suggestion {rule->account, 1.0, message (_("Contains the business name “%s”"), rule->text.c_str ()),
+                       "business"};
 }
 
 std::optional<Suggestion>
@@ -295,7 +297,8 @@ LocalCategorizer::pattern (const std::string& stripped) const
     });
     if (!rule)
         return std::nullopt;
-    return Suggestion {rule->account, 1.0, message (_("Matches the pattern “%s”"), rule->text.c_str ())};
+    return Suggestion {rule->account, 1.0, message (_("Matches the pattern “%s”"), rule->text.c_str ()),
+                       "pattern"};
 }
 
 std::optional<Suggestion>
@@ -324,7 +327,8 @@ LocalCategorizer::long_token (const std::string& text) const
                        message (ngettext ("Contains “%s”, which %lu earlier transaction had, with this category",
                                           "Contains “%s”, which %lu earlier transactions had, all with this category",
                                           seen),
-                                shown->c_str (), (unsigned long) seen)};
+                                shown->c_str (), (unsigned long) seen),
+                       "long-token"};
 }
 
 std::optional<Suggestion>
@@ -336,7 +340,8 @@ LocalCategorizer::keyword (const std::string& stripped) const
     if (!rule)
         return std::nullopt;
     return Suggestion {rule->account, m_options.keyword_certainty,
-                       message (_("Contains the keyword “%s”"), rule->text.c_str ())};
+                       message (_("Contains the keyword “%s”"), rule->text.c_str ()),
+                       "keyword"};
 }
 
 } // namespace gnc::categorize

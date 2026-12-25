@@ -11,6 +11,9 @@ set(categorize_HEADERS
   gnc-local-categorizer.hpp
 )
 
+set(categorize_book_HEADERS gnc-categorize-book.hpp)
+set(categorize_book_SOURCES gnc-categorize-book.cpp)
+
 set(categorize_SOURCES
   gnc-categorize-settings.cpp
   gnc-categorize-text.cpp
@@ -28,18 +31,28 @@ target_include_directories(gnc-categorize PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
   PRIVATE ${CMAKE_BINARY_DIR}/common ${LIBINTL_INCLUDE_PATH})
 set_source_files_properties (${categorize_SOURCES} PROPERTIES OBJECT_DEPENDS ${CONFIG_H})
 
+# Reading past transactions from a book needs the engine, so it is a library of its own.
+add_library(gnc-categorize-book ${categorize_book_SOURCES} ${categorize_book_HEADERS})
+target_link_libraries(gnc-categorize-book PUBLIC gnc-categorize gnc-engine PRIVATE gnc-core-utils)
+target_compile_definitions(gnc-categorize-book PRIVATE -DG_LOG_DOMAIN=\"gnc.categorize\")
+target_include_directories(gnc-categorize-book PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+  PRIVATE ${CMAKE_BINARY_DIR}/common ${LIBINTL_INCLUDE_PATH})
+set_source_files_properties (${categorize_book_SOURCES} PROPERTIES OBJECT_DEPENDS ${CONFIG_H})
+
 if (APPLE)
-  set_target_properties(gnc-categorize PROPERTIES INSTALL_NAME_DIR "${CMAKE_INSTALL_FULL_LIBDIR}")
+  set_target_properties(gnc-categorize gnc-categorize-book PROPERTIES INSTALL_NAME_DIR "${CMAKE_INSTALL_FULL_LIBDIR}")
 endif()
 
 if (COVERAGE)
   add_coverage_target(gnc-categorize)
+  add_coverage_target(gnc-categorize-book)
 endif()
 
-install(TARGETS gnc-categorize
+install(TARGETS gnc-categorize gnc-categorize-book
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
-set_local_dist(categorize_DIST_local CMakeLists.txt ${categorize_SOURCES} ${categorize_HEADERS})
+set_local_dist(categorize_DIST_local CMakeLists.txt ${categorize_SOURCES} ${categorize_HEADERS}
+  ${categorize_book_SOURCES} ${categorize_book_HEADERS})
 set(categorize_DIST ${categorize_DIST_local} ${test_categorize_DIST} PARENT_SCOPE)

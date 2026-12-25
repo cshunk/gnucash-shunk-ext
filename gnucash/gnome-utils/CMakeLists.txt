@@ -1,5 +1,6 @@
 # Note that gnucash/gnome-utils CANNOT depend on gnucash/gnome!
 # Modified 2026-12-21 for gnucash-shunk-ext: cloud saving.
+# Modified 2026-12-24 for gnucash-shunk-ext: the Browse button for the categorizer's settings file.
 
 add_subdirectory(test)
 
@@ -63,6 +64,7 @@ set (gnome_utils_SOURCES
   gnc-dense-cal.c
   gnc-dense-cal-model.c
   gnc-dense-cal-store.c
+  gnc-categorize-prefs.cpp
   gnc-embedded-window.c
   gnc-file.c
   gnc-file-cloud.cpp
@@ -114,6 +116,7 @@ set(gnome_utils_noinst_HEADERS
   dialog-tax-table.h
   dialog-options.hpp
   gnc-autosave.h
+  gnc-categorize-prefs.h
   gnc-file-cloud.h
   gnc-gobject-utils.h
   gnc-gtk-utils.h
