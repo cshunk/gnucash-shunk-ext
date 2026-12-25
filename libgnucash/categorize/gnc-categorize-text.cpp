@@ -93,6 +93,21 @@ tokens (std::string_view text)
     return result;
 }
 
+std::string
+words (std::string_view text)
+{
+    std::string result;
+    for (auto& token : tokens (text))
+    {
+        if (std::any_of (token.begin (), token.end (), [] (char c) { return c >= '0' && c <= '9'; }))
+            continue;
+        if (!result.empty ())
+            result += ' ';
+        result += token;
+    }
+    return result;
+}
+
 std::size_t
 length (std::string_view text)
 {

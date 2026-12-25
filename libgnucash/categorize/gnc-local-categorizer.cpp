@@ -22,6 +22,7 @@
 #include "gnc-local-categorizer.hpp"
 #include "gnc-categorize-messages.hpp"
 
+#include <algorithm>
 #include <fstream>
 #include <set>
 #include <stdexcept>
@@ -177,17 +178,7 @@ LocalCategorizer::LocalCategorizer (Settings settings, const AccountNames& accou
       m_options {options}
 {
     for (auto& past : history)
-    {
-        if (past.account.empty ())
-            continue;
-        auto text = entry_text (past.entry);
-        auto stripped = strip (text);
-        if (stripped.empty ())
-            continue;
-        ++m_by_entry[stripped][past.account];
-        for (auto& token : long_tokens (text, m_options.token_length))
-            ++m_by_token[token][past.account];
-    }
+        count (prepare (past.entry), past.account);
 
     m_remembered.use_settings (m_settings.fingerprint);
     m_remembered.forget_if ([this] (const std::string& stripped, const RememberedEntries::Answer& answer) {
@@ -209,42 +200,92 @@ LocalCategorizer::suggest (const std::vector<Entry>& entries)
     return result;
 }
 
-std::optional<Suggestion>
-LocalCategorizer::suggest_one (const Entry& entry)
+bool
+LocalCategorizer::known_method (const std::string& name)
+{
+    static const std::vector<std::string> all {"remembered", "same-text", "same-description", "same-words",
+                                               "business", "pattern", "long-token", "keyword"};
+    return std::find (all.begin (), all.end (), name) != all.end ();
+}
+
+LocalCategorizer::Prepared
+LocalCategorizer::prepare (const Entry& entry)
 {
     auto text = entry_text (entry);
     auto stripped = strip (text);
-    if (stripped.empty ())
+    return {std::move (text), std::move (stripped), strip (entry.description), words (entry.description)};
+}
+
+void
+LocalCategorizer::count (const Prepared& prepared, const std::string& account)
+{
+    if (prepared.stripped.empty () || account.empty ())
+        return;
+    ++m_by_entry[prepared.stripped][account];
+    if (!prepared.description.empty ())
+        ++m_by_description[prepared.description][account];
+    if (!prepared.words.empty ())
+        ++m_by_words[prepared.words][account];
+    for (auto& token : long_tokens (prepared.text, m_options.token_length))
+        ++m_by_token[token][account];
+}
+
+std::optional<Suggestion>
+LocalCategorizer::run (const std::string& method, const Prepared& p) const
+{
+    if (method == "remembered")
+        return remembered (p.stripped);
+    if (method == "same-text")
+        return same_entry (p.stripped);
+    if (method == "same-description")
+        return same_description (p.description);
+    if (method == "same-words")
+        return same_words (p.words);
+    if (method == "business")
+        return business (p.stripped);
+    if (method == "pattern")
+        return pattern (p.stripped);
+    if (method == "long-token")
+        return long_token (p.text);
+    if (method == "keyword")
+        return keyword (p.stripped);
+    return std::nullopt;
+}
+
+std::optional<Suggestion>
+LocalCategorizer::suggest_one (const Entry& entry)
+{
+    auto prepared = prepare (entry);
+    if (prepared.stripped.empty ())
         return std::nullopt;
 
-    if (auto answer = remembered (stripped); answer && answer->certainty >= threshold ())
-        return answer;
-
-    // Fastest first. Stop at the first answer that reaches the threshold.
+    // In the order given, fastest first. Stop at the first answer that reaches the threshold.
     std::optional<Suggestion> best;
-    auto reached = [&] (std::optional<Suggestion> answer) {
+    for (auto& method : m_options.methods)
+    {
+        auto answer = run (method, prepared);
         if (answer && (!best || answer->certainty > best->certainty))
             best = std::move (answer);
-        return best && best->certainty >= threshold ();
-    };
-    if (reached (same_entry (stripped)) || reached (business (stripped)) || reached (pattern (stripped))
-        || reached (long_token (text)) || reached (keyword (stripped)))
-        m_remembered.remember (stripped, {best->account, best->certainty, best->reason});
+        if (best && best->certainty >= threshold ())
+        {
+            if (best->method != "remembered")
+                m_remembered.remember (prepared.stripped, {best->account, best->certainty, best->reason});
+            break;
+        }
+    }
     return best;
 }
 
 void
 LocalCategorizer::chosen (const Entry& entry, const std::string& account)
 {
-    auto text = entry_text (entry);
-    auto stripped = strip (text);
+    auto prepared = prepare (entry);
+    auto& stripped = prepared.stripped;
     if (stripped.empty () || account.empty ())
         return;
 
     // Count it as a past transaction, for the rest of this import.
-    ++m_by_entry[stripped][account];
-    for (auto& token : long_tokens (text, m_options.token_length))
-        ++m_by_token[token][account];
+    count (prepared, account);
 
     auto old = m_remembered.find (stripped);
     if (old && old->account != account)
@@ -272,6 +313,34 @@ LocalCategorizer::same_entry (const std::string& stripped) const
                                           "The same text as %lu earlier transactions", count),
                                 (unsigned long) count),
                        "same-text"};
+}
+
+std::optional<Suggestion>
+LocalCategorizer::same_description (const std::string& description) const
+{
+    auto past = m_by_description.find (description);
+    if (past == m_by_description.end () || past->second.size () != 1)
+        return std::nullopt;
+    auto& [account, count] = *past->second.begin ();
+    return Suggestion {account, m_options.description_certainty,
+                       message (ngettext ("The same description as %lu earlier transaction",
+                                          "The same description as %lu earlier transactions", count),
+                                (unsigned long) count),
+                       "same-description"};
+}
+
+std::optional<Suggestion>
+LocalCategorizer::same_words (const std::string& words) const
+{
+    auto past = m_by_words.find (words);
+    if (past == m_by_words.end () || past->second.size () != 1)
+        return std::nullopt;
+    auto& [account, count] = *past->second.begin ();
+    return Suggestion {account, m_options.words_certainty,
+                       message (ngettext ("The same words as %lu earlier transaction, apart from numbers",
+                                          "The same words as %lu earlier transactions, apart from numbers", count),
+                                (unsigned long) count),
+                       "same-words"};
 }
 
 std::optional<Suggestion>

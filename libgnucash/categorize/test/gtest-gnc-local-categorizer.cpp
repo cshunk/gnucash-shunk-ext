@@ -109,6 +109,13 @@ TEST (CategorizeText, tokens_split_at_punctuation)
     EXPECT_EQ (length ("café"), 4u);
 }
 
+TEST (CategorizeText, words_leave_out_numbers_and_codes)
+{
+    EXPECT_EQ (words ("WALMART STORE #1234 ANYTOWN"), "walmart store anytown");
+    EXPECT_EQ (words ("AMZN Mktp US*2X3Y4Z"), "amzn mktp us");
+    EXPECT_EQ (words ("12/24 0042"), "");
+}
+
 TEST (CategorizeText, patterns_use_wildcards_anywhere)
 {
     EXPECT_TRUE (found ("*AMZN*MKTP*", "AMZN Mktp US*1A2B3C"));
@@ -226,6 +233,53 @@ TEST (LocalCategorizer, same_entry_with_one_category_is_certain)
     EXPECT_FALSE (local.suggest_one ({" ", ""}));
 }
 
+TEST (LocalCategorizer, the_same_description_counts_whatever_the_memo)
+{
+    // Not used unless asked for.
+    RememberedEntries remembered;
+    LocalOptions options;
+    options.methods = {"same-text", "same-description"};
+    LocalCategorizer local {{}, accounts,
+                            {{{"CITY WATER DEPT", "REF 0001"}, "Expenses:Utilities:Water"},
+                             {{"CITY WATER DEPT", "REF 0002"}, "Expenses:Utilities:Water"}},
+                            remembered, options};
+    auto answer = local.suggest_one ({"CITY WATER DEPT", "REF 0003"});
+    ASSERT_TRUE (answer);
+    EXPECT_EQ (answer->account, "Expenses:Utilities:Water");
+    EXPECT_EQ (answer->method, "same-description");
+    EXPECT_DOUBLE_EQ (answer->certainty, 0.75);
+    EXPECT_TRUE (LocalCategorizer::known_method ("same-description"));
+}
+
+TEST (LocalCategorizer, the_same_words_count_apart_from_numbers)
+{
+    RememberedEntries remembered;
+    LocalCategorizer local {{}, accounts,
+                            {{{"MEGA MART #0012 ANYTOWN", ""}, "Expenses:Weekly Expenses"},
+                             {{"MEGA MART #0098 OTHERTOWN", ""}, "Expenses:Weekly Expenses"},
+                             {{"GAS 12 STOP", ""}, "Expenses:Auto:Fuel"},
+                             {{"GAS 34 STOP", ""}, "Expenses:Dining"}},
+                            remembered};
+    auto answer = local.suggest_one ({"MEGA MART #0457 ANYTOWN", ""});
+    ASSERT_TRUE (answer);
+    EXPECT_EQ (answer->account, "Expenses:Weekly Expenses");
+    EXPECT_EQ (answer->method, "same-words");
+    EXPECT_DOUBLE_EQ (answer->certainty, 0.95);
+    EXPECT_FALSE (local.suggest_one ({"GAS 56 STOP", ""})); // two categories
+}
+
+TEST (LocalCategorizer, methods_run_in_the_order_given)
+{
+    RememberedEntries remembered;
+    LocalOptions options;
+    options.methods = {"business", "same-text"};
+    LocalCategorizer local {settings (R"({"businesses": {"Expenses:Dining": "Corner Shop"}})"),
+                            accounts, {{{"CORNER SHOP", ""}, "Expenses:Weekly Expenses"}}, remembered, options};
+    EXPECT_EQ (local.suggest_one ({"Corner Shop", ""})->account, "Expenses:Dining");
+    EXPECT_TRUE (LocalCategorizer::known_method ("same-words"));
+    EXPECT_FALSE (LocalCategorizer::known_method ("guess"));
+}
+
 TEST (LocalCategorizer, business_names_are_certain)
 {
     RememberedEntries remembered;
@@ -306,8 +360,8 @@ TEST (LocalCategorizer, stops_at_the_first_method_that_reaches_the_threshold)
     // With a threshold above 0.9, a long token isn't enough, and the keyword's 0.7 is lower.
     RememberedEntries remembered2;
     LocalCategorizer strict {settings (R"({"threshold": 0.95, "keywords": {"Expenses:Dining": "Diner"}})"),
-                             accounts, {{{"DINER 7654321", "X"}, "Expenses:Shopping"}}, remembered2};
-    answer = strict.suggest_one ({"DINER 7654321", "Y"});
+                             accounts, {{{"DINER 7654321 X", ""}, "Expenses:Shopping"}}, remembered2};
+    answer = strict.suggest_one ({"DINER 7654321 Y", ""});
     ASSERT_TRUE (answer);
     EXPECT_EQ (answer->account, "Expenses:Shopping");
     EXPECT_DOUBLE_EQ (answer->certainty, 0.9);

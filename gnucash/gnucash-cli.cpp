@@ -39,6 +39,7 @@
 #include <boost/nowide/args.hpp>
 #endif
 #include <iostream>
+#include <sstream>
 #include <gnc-quotes.hpp>
 
 namespace bl = boost::locale;
@@ -68,6 +69,7 @@ namespace Gnucash {
 
         boost::optional <std::string> m_categorize_cmd;
         boost::optional <std::string> m_categorizer_settings;
+        boost::optional <std::string> m_categorizer_methods;
         int m_months = 3;
     };
 
@@ -135,6 +137,8 @@ may be specified to describe some saved options.\n"
        "in the given GnuCash datafile, using only older ones. Prints only counts, and changes nothing.\n"))
     ("categorizer-settings", bpo::value (&m_categorizer_settings),
      _("The local categorizer's settings file, for the check command\n"))
+    ("categorizer-methods", bpo::value (&m_categorizer_methods),
+     _("The local categorizer's methods for the check command to try, in order, separated by commas\n"))
     ("months", bpo::value (&m_months)->default_value (3),
      _("How many months of recent transactions the check command tests\n"));
     m_opt_desc_display->add (categorize_options);
@@ -250,7 +254,15 @@ Gnucash::GnucashCli::start ([[maybe_unused]] int argc, [[maybe_unused]] char **a
         std::optional<std::string> settings;
         if (m_categorizer_settings)
             settings = *m_categorizer_settings;
-        return Gnucash::check_categorizer (*m_file_to_load, m_months, settings);
+        std::vector<std::string> methods;
+        if (m_categorizer_methods)
+        {
+            std::istringstream list {*m_categorizer_methods};
+            for (std::string method; std::getline (list, method, ',');)
+                if (!method.empty ())
+                    methods.push_back (method);
+        }
+        return Gnucash::check_categorizer (*m_file_to_load, m_months, settings, methods);
     }
 
     std::cerr << _("Missing command or option") << "\n\n"

@@ -40,6 +40,11 @@ std::string strip (std::string_view text);
 /** The words of the text, case folded, split at anything that isn't a letter or digit. */
 std::vector<std::string> tokens (std::string_view text);
 
+/** The words of the text without those containing a digit, such as store numbers, dates and
+ *  reference codes, joined by single spaces: "WALMART STORE #1234 ANYTOWN" gives
+ *  "walmart store anytown". */
+std::string words (std::string_view text);
+
 /** The number of characters (not bytes) in UTF-8 text. */
 std::size_t length (std::string_view text);
 

@@ -23,11 +23,14 @@ It tries these methods in turn, the fastest first:
 1. **Remembered entries.** Text that got a sure answer before gets the same answer.
 2. **Same text.** Text exactly the same as earlier transactions, which always had one category,
    gets that category for certain (1.0).
-3. **Business names** from your settings file, found anywhere in the text: certain (1.0).
-4. **Patterns** from your settings file, found anywhere in the text: certain (1.0).
-5. **Long codes.** A word of 7 or more letters or digits that earlier transactions only ever had with
+3. **Same words.** A description with the same words as earlier transactions that always had one
+   category, apart from words containing digits, such as store numbers, dates and reference codes:
+   very likely (0.95). So `MEGA MART #0457 ANYTOWN` matches `MEGA MART #0012 ANYTOWN`.
+4. **Business names** from your settings file, found anywhere in the text: certain (1.0).
+5. **Patterns** from your settings file, found anywhere in the text: certain (1.0).
+6. **Long codes.** A word of 7 or more letters or digits that earlier transactions only ever had with
    one category, such as an account number: likely (0.9).
-6. **Keywords** from your settings file: a hint (0.7).
+7. **Keywords** from your settings file: a hint (0.7).
 
 It stops at the first answer that is at least as sure as the *threshold*, 0.9 unless you change it.
 Answers below the threshold are only hints. If one method finds two different accounts for the same
@@ -88,3 +91,8 @@ suggestions were used and right, used and wrong, below the threshold, or missing
 for those from OFX or QFX imports, with counts by method and the time taken. It prints only counts,
 never your transactions. It opens the book read-only and changes nothing, and it doesn't use or change
 the remembered entries.
+
+To try the methods in another order, or only some of them, list them with `--categorizer-methods`,
+such as `remembered,same-text,same-words,long-token`. Their names are `remembered`, `same-text`,
+`same-words`, `business`, `pattern`, `long-token` and `keyword`, and also `same-description` (the
+same description whatever the memo says), which isn't used otherwise.

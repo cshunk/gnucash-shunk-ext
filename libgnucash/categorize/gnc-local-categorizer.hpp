@@ -89,6 +89,16 @@ private:
 /** Numbers that may be tuned once measured. The defaults are the owner's (2026-12-24). */
 struct LocalOptions
 {
+    /** The methods to try, in order: "remembered", "same-text", "same-words", "business", "pattern",
+     *  "long-token" and "keyword". "same-description" is also known, but not used: measured on a real
+     *  book, it added about as many wrong answers as right ones (2026-12-24). */
+    std::vector<std::string> methods {"remembered", "same-text", "same-words", "business", "pattern",
+                                      "long-token", "keyword"};
+    /** The same description, whatever the memo says. Often wrong when measured, so below the
+     *  threshold. */
+    double description_certainty = 0.75;
+    /** The same words in the description, apart from those with digits. Seldom wrong when measured. */
+    double words_certainty = 0.95;
     /** Tokens this long or longer, in characters, are looked up in past transactions. */
     std::size_t token_length = 7;
     /** How often a token must have been seen before it counts. */
@@ -125,7 +135,16 @@ public:
 
     double threshold () const { return m_settings.threshold; }
 
+    /** Whether a name is one of the methods in LocalOptions::methods. */
+    static bool known_method (const std::string& name);
+
 private:
+    /** An entry's text, prepared once for every method. */
+    struct Prepared
+    {
+        std::string text, stripped, description, words;
+    };
+
     /** Account full name → how many past transactions had it. */
     using Counts = std::map<std::string, std::size_t>;
 
@@ -134,10 +153,18 @@ private:
     RememberedEntries& m_remembered;
     LocalOptions m_options;
     std::unordered_map<std::string, Counts> m_by_entry;
+    std::unordered_map<std::string, Counts> m_by_description;
+    std::unordered_map<std::string, Counts> m_by_words;
     std::unordered_map<std::string, Counts> m_by_token;
+
+    static Prepared prepare (const Entry& entry);
+    void count (const Prepared& prepared, const std::string& account);
+    std::optional<Suggestion> run (const std::string& method, const Prepared& prepared) const;
 
     std::optional<Suggestion> remembered (const std::string& stripped) const;
     std::optional<Suggestion> same_entry (const std::string& stripped) const;
+    std::optional<Suggestion> same_description (const std::string& description) const;
+    std::optional<Suggestion> same_words (const std::string& words) const;
     std::optional<Suggestion> business (const std::string& stripped) const;
     std::optional<Suggestion> pattern (const std::string& stripped) const;
     std::optional<Suggestion> long_token (const std::string& text) const;

@@ -151,8 +151,21 @@ full_name (const Account* account)
 } // namespace
 
 int
-Gnucash::check_categorizer (const std::string& file, int months, const std::optional<std::string>& settings_file)
+Gnucash::check_categorizer (const std::string& file, int months, const std::optional<std::string>& settings_file,
+                            const std::vector<std::string>& methods)
 {
+    cat::LocalOptions options;
+    for (auto& method : methods)
+    {
+        if (!cat::LocalCategorizer::known_method (method))
+        {
+            std::cerr << _("Unknown method: ") << method << std::endl;
+            return 1;
+        }
+    }
+    if (!methods.empty ())
+        options.methods = methods;
+
     gnc_prefs_init ();
     qof_event_suspend ();
 
@@ -208,7 +221,7 @@ Gnucash::check_categorizer (const std::string& file, int months, const std::opti
         {
             auto start = Clock::now ();
             slot.categorizer = std::make_unique<cat::LocalCategorizer> (
-                settings, accounts, cat::past_transactions (book, account, cutoff), slot.remembered);
+                settings, accounts, cat::past_transactions (book, account, cutoff), slot.remembered, options);
             index_time += Clock::now () - start;
         }
 
@@ -240,7 +253,10 @@ Gnucash::check_categorizer (const std::string& file, int months, const std::opti
               << date_text (cutoff) << _(" to ") << date_text (latest) << _(", each suggested from older ones only. ")
               << imported.total () << _(" are from OFX or QFX imports.") << "\n\n";
 
-    std::cout << _("Threshold: ") << settings.threshold << "\n";
+    std::cout << _("Threshold: ") << settings.threshold << _("; methods:");
+    for (auto& method : options.methods)
+        std::cout << " " << method;
+    std::cout << "\n";
     char line[160];
     std::snprintf (line, sizeof line, "%-28s %13s %13s\n", "", _("All"), _("Imported"));
     std::cout << line;
