@@ -24,5 +24,18 @@ named by `GCDEV`.
 `start-gnucash.sh` keeps settings and data apart from any installed GnuCash. Settings are forgotten
 when it quits.
 
-There is no app to install yet. It will need its own bundle identifier: `Info.plist` has the official
-`org.gnucash.Gnucash`, so it would share the official GnuCash's preferences.
+7. Run `bundle-app.sh` to make an app with everything inside, in `~/gcdev/app`.
+
+## The app
+
+`GnuCash Shunk Ext.app` can be used beside the official GnuCash. It has its own icon, identifier
+(`io.github.cshunk.gnucash-shunk-ext`), preferences, and data folder
+(`~/Library/Application Support/GnuCash Shunk Ext`).
+
+- It is signed only for the Mac it was made on. It hasn't been prepared for giving to others: that also
+  needs the licenses of the libraries inside.
+- Open files with File > Open. GnuCash doesn't open files double-clicked in the Finder.
+- It needs the macOS version it was built on, or later.
+- `webkit-process.cpp` makes the two programs that draw reports, which the prebuilt libraries lack.
+  WebKit's JavaScript compiler is turned off in them, because it crashes on macOS 27.
+- It has no Python console, online price quotes or built-in manual.

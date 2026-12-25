@@ -7,6 +7,14 @@ cmake -S "$SRC" -B "$BUILD" -GNinja -DPKG_CONFIG_EXECUTABLE="$PREFIX/bin/pkgconf
     -DGTEST_ROOT="$GCDEV/source/googletest-1.17.0"
 ninja -C "$BUILD" install
 
+# The programs that draw reports, where the prebuilt WebKit looks for them.
+webkit="$PREFIX/libexec/webkit2gtk-4.0"
+mkdir -p "$webkit"
+for name in Web Network; do
+    clang++ -O2 "-DPROCESS_MAIN=${name}ProcessMain" "$SRC/packaging/macos/webkit-process.cpp" \
+        "$PREFIX/lib/libwebkit2gtk-4.0.37.dylib" -o "$webkit/WebKit${name}Process"
+done
+
 # GnuCash's own "environment" file is made for an app bundle that holds the libraries, and it puts
 # GTK's settings in the official GnuCash's data folder. This file overrides it.
 cat > "$INST/etc/gnucash/environment.local" <<END

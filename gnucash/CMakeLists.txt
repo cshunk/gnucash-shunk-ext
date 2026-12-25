@@ -1,6 +1,7 @@
 # CMakeLists.txt for gnucash/
 # Modified 2026-12-24 for gnucash-shunk-ext: gnucash-cli's --categorize check command.
 # Modified 2026-12-25: the Import Orders and Categorizer Rules commands.
+# Modified 2026-12-24 for gnucash-shunk-ext: link gnucash-cli again if Info.plist changes.
 
 # Preparations for macro add_gschema_targets and gschemas.compiled target
 set(SCHEMADIR_BUILD ${DATADIR_BUILD}/glib-2.0/schemas)
@@ -169,6 +170,7 @@ if (MAC_INTEGRATION)
   target_compile_options(gnucash-cli PRIVATE ${OSX_EXTRA_COMPILE_FLAGS})
   target_link_libraries(gnucash-cli ${OSX_EXTRA_LIBRARIES})
   target_link_options(gnucash-cli PRIVATE -Wl,-sectcreate,__TEXT,__info_plist,${CMAKE_SOURCE_DIR}/Info.plist)
+  set_target_properties(gnucash-cli PROPERTIES LINK_DEPENDS ${CMAKE_SOURCE_DIR}/Info.plist)
 endif()
 
 if (COVERAGE AND LCOV_VERSION VERSION_GREATER_EQUAL "2.0")
