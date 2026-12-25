@@ -1,5 +1,6 @@
 # CMakeLists.txt for libgnucash/categorize
 # Added 2026-12-24 for gnucash-shunk-ext: suggesting categories for imported transactions.
+# Changed 2026-12-25: adding rules to the settings.
 
 add_subdirectory(test)
 
@@ -7,6 +8,7 @@ set(categorize_HEADERS
   gnc-categorize.hpp
   gnc-categorize-sync.hpp
   gnc-categorize-messages.hpp
+  gnc-categorize-rules.hpp
   gnc-categorize-settings.hpp
   gnc-categorize-text.hpp
   gnc-local-categorizer.hpp
@@ -16,6 +18,7 @@ set(categorize_book_HEADERS gnc-categorize-book.hpp)
 set(categorize_book_SOURCES gnc-categorize-book.cpp)
 
 set(categorize_SOURCES
+  gnc-categorize-rules.cpp
   gnc-categorize-settings.cpp
   gnc-categorize-sync.cpp
   gnc-categorize-text.cpp
@@ -23,8 +26,9 @@ set(categorize_SOURCES
 )
 
 add_library(gnc-categorize ${categorize_SOURCES} ${categorize_HEADERS})
-# JSON is read with Boost's property_tree, which needs only Boost's headers.
-target_link_libraries(gnc-categorize PkgConfig::GLIB2)
+# JSON is read with Boost's property_tree, which needs only Boost's headers, and rules are added
+# with Boost's json library, which keeps numbers and the order of the settings.
+target_link_libraries(gnc-categorize Boost::json PkgConfig::GLIB2)
 if (LIBINTL_LIBRARY)
   target_link_libraries(gnc-categorize ${LIBINTL_LIBRARY})
 endif()

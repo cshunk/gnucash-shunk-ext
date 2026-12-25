@@ -34,6 +34,7 @@
 #include <qofinstance-p.h>
 
 #include "gnc-categorize-messages.hpp"
+#include "gnc-categorize-rules.hpp"
 #include "gnc-categorize-sync.hpp"
 
 namespace gnc::categorize
@@ -333,6 +334,60 @@ sync_settings (QofBook* book, const std::filesystem::path& file)
     }
     if (plan.write_book || plan.write_file || !last || *last != plan.checksum)
         write_text (state_file, plan.checksum);
+    return result;
+}
+
+AddRuleResult
+add_business_rule (QofBook* book, const std::filesystem::path& file, const std::string& name,
+                   const std::string& account)
+{
+    AddRuleResult result;
+    auto synced = sync_settings (book, file);
+    RuleChange change;
+    try
+    {
+        AccountNames accounts {account_names (book), account_separator ()};
+        change = add_business (synced.settings.value_or (std::string {}), name, account, accounts);
+    }
+    catch (const std::invalid_argument& error)
+    {
+        result.message = error.what ();
+        result.failed = true;
+        return result;
+    }
+
+    std::string changes;
+    for (auto& other : change.moved_from)
+        changes += message (_("“%s” no longer means “%s”. "), name.c_str (), other.c_str ());
+    if (change.already && change.moved_from.empty ())
+    {
+        result.settings = change.json;
+        result.message = message (_("“%s” already means “%s”."), name.c_str (), account.c_str ());
+        return result;
+    }
+    if (!file.empty ())
+    {
+        if (!write_text (file, change.json))
+        {
+            result.message = message (_("The categorizer settings file “%s” couldn't be written, so the rule "
+                                        "wasn't added."), shown (file).c_str ());
+            result.failed = true;
+            return result;
+        }
+        // The file changed and the book didn't, so the book's copy follows the file.
+        sync_settings (book, file);
+    }
+    else if (qof_book_is_readonly (book))
+    {
+        result.message = _("The book is read-only and there is no categorizer settings file, so the rule "
+                           "wasn't added.");
+        result.failed = true;
+        return result;
+    }
+    else
+        set_book_settings (book, change.json);
+    result.settings = change.json;
+    result.message = changes;
     return result;
 }
 

@@ -254,6 +254,40 @@ TEST_F (BookTest, sync_settings_moves_them_between_file_and_book)
     EXPECT_EQ (sync_settings (m_book, {}).settings, "mine");
 }
 
+TEST_F (BookTest, a_rule_goes_into_the_file_and_the_book)
+{
+    auto folder = std::filesystem::path {g_getenv ("GNC_DATA_HOME")} / "rule-test";
+    std::filesystem::create_directories (folder);
+    auto file = folder / "rules.json";
+    write (file, R"({"version": 1, "businesses": {"Food": ["Corner Market"]}})");
+
+    auto food = name ("Expenses", "Food");
+    auto result = add_business_rule (m_book, file, "Maple Plaza", food);
+    EXPECT_FALSE (result.failed) << result.message;
+    ASSERT_TRUE (result.settings);
+    EXPECT_NE (read (file).find (R"("Food": ["Corner Market", "Maple Plaza"])"), std::string::npos) << read (file);
+    EXPECT_EQ (book_settings (m_book), read (file));
+
+    // Already there: nothing changes, and the user is told.
+    result = add_business_rule (m_book, file, "MAPLE PLAZA", food);
+    EXPECT_FALSE (result.failed);
+    EXPECT_FALSE (result.message.empty ());
+
+    // A file that isn't valid JSON is left alone.
+    write (file, "{oops");
+    result = add_business_rule (m_book, file, "Shell Oil", food);
+    EXPECT_TRUE (result.failed);
+    EXPECT_EQ (read (file), "{oops");
+}
+
+TEST_F (BookTest, without_a_file_a_rule_goes_into_the_book)
+{
+    auto result = add_business_rule (m_book, {}, "Maple Plaza", name ("Expenses", "Food"));
+    EXPECT_FALSE (result.failed) << result.message;
+    ASSERT_TRUE (book_settings (m_book));
+    EXPECT_NE (book_settings (m_book)->find ("Maple Plaza"), std::string::npos);
+}
+
 TEST_F (BookTest, the_remembered_file_is_named_for_the_book)
 {
     auto file = remembered_file (m_book);

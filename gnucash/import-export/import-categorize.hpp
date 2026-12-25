@@ -24,10 +24,12 @@
 
 #include <map>
 #include <memory>
+#include <string>
 
 #include <gtk/gtk.h>
 
 #include "Account.h"
+#include "gnc-categorize-book.hpp"
 #include "gnc-categorize-settings.hpp"
 #include "gnc-local-categorizer.hpp"
 #include "import-backend.h"
@@ -51,6 +53,13 @@ public:
 
     /** Keeps what was learned, for the next import. */
     void save ();
+
+    /** Adds a business-name rule to the settings (the file and the book's copy) and uses the new
+     *  settings from now on. */
+    gnc::categorize::AddRuleResult add_rule (const std::string& name, Account* account);
+
+    /** Whether a business-name rule with this text would apply to the transaction. */
+    static bool rule_applies (const std::string& name, GNCImportTransInfo* info);
 
     /** At or above this certainty a suggestion is used as it is; below it, it is doubtful. */
     double threshold () const { return m_settings.threshold; }

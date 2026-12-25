@@ -28,6 +28,7 @@
 
 #include <glib.h>
 
+#include "gnc-categorize-rules.hpp"
 #include "gnc-categorize-settings.hpp"
 #include "gnc-categorize-sync.hpp"
 #include "gnc-categorize-text.hpp"
@@ -224,6 +225,99 @@ TEST (CategorizeSettings, the_fingerprint_follows_the_content)
 {
     EXPECT_EQ (settings ("{}").fingerprint, settings ("{}").fingerprint);
     EXPECT_NE (settings ("{}").fingerprint, settings (R"({"threshold": 0.8})").fingerprint);
+}
+
+// Making rules from imported transactions
+
+TEST (CategorizeRules, the_text_offered_leaves_out_numbers)
+{
+    EXPECT_EQ (rule_text_for ({"POS DEBIT 1234 CORNER MARKET 12/03 ANYTOWN"}), "POS DEBIT CORNER MARKET ANYTOWN");
+    EXPECT_EQ (rule_text_for ({"1234 5678"}), "");
+    EXPECT_EQ (rule_text_for ({}), "");
+}
+
+TEST (CategorizeRules, several_rows_offer_the_words_they_share)
+{
+    EXPECT_EQ (rule_text_for ({"ATM W/D 4411 Maple Plaza Bank 12/01", "ATM WITHDRAWAL MAPLE PLAZA BANK #2",
+                               "Debit maple plaza bank, Anytown"}),
+               "Maple Plaza Bank");
+    EXPECT_EQ (rule_text_for ({"Corner Market", "Shell Oil"}), "");
+}
+
+TEST (CategorizeRules, a_rule_is_added_to_the_account)
+{
+    auto json = R"({"version": 1, "threshold": 0.85, "businesses": {"Fuel": ["Shell Oil"]}})";
+    auto change = add_business (json, "Exxon", "Expenses:Auto:Fuel", accounts);
+    EXPECT_FALSE (change.already);
+    EXPECT_TRUE (change.moved_from.empty ());
+    // The account is found under the short name it was written with, and the number stays a number.
+    EXPECT_NE (change.json.find (R"("Fuel": ["Shell Oil", "Exxon"])"), std::string::npos) << change.json;
+    EXPECT_NE (change.json.find (R"("threshold": 0.85)"), std::string::npos) << change.json;
+    auto read = settings (change.json);
+    EXPECT_EQ (read.threshold, 0.85);
+    ASSERT_EQ (read.businesses.size (), 2u);
+    EXPECT_EQ (read.businesses[1].text, "Exxon");
+    EXPECT_EQ (read.businesses[1].account, "Expenses:Auto:Fuel");
+}
+
+TEST (CategorizeRules, a_new_account_and_empty_settings)
+{
+    auto change = add_business ("", "Maple Plaza", "Expenses:Shopping", accounts);
+    auto read = settings (change.json);
+    ASSERT_EQ (read.businesses.size (), 1u);
+    EXPECT_EQ (read.businesses[0].account, "Expenses:Shopping");
+
+    change = add_business (R"({"keywords": {"Expenses:Dining": "Cafe"}})", "Maple Plaza", "Expenses:Shopping", accounts);
+    EXPECT_NE (change.json.find ("\"keywords\""), std::string::npos);
+    EXPECT_LT (change.json.find ("\"keywords\""), change.json.find ("\"businesses\""));
+}
+
+TEST (CategorizeRules, comma_texts_stay_comma_texts)
+{
+    auto change = add_business (R"({"businesses": {"Expenses:Auto:Fuel": "Shell Oil, Exxon"}})", "Sunoco",
+                                "Expenses:Auto:Fuel", accounts);
+    EXPECT_NE (change.json.find (R"("Shell Oil, Exxon, Sunoco")"), std::string::npos) << change.json;
+}
+
+TEST (CategorizeRules, a_name_already_there_changes_nothing)
+{
+    std::string json = R"({"businesses": {"Expenses:Auto:Fuel": ["Shell Oil"]}})";
+    auto change = add_business (json, "SHELL-OIL", "Expenses:Auto:Fuel", accounts);
+    EXPECT_TRUE (change.already);
+    EXPECT_EQ (change.json, json);
+}
+
+TEST (CategorizeRules, a_name_moves_from_another_account)
+{
+    auto json = R"({"businesses": {"Expenses:Shopping": ["Corner Market", "Maple Plaza"], "Expenses:Dining": "Maple Plaza"}})";
+    auto change = add_business (json, "maple plaza", "Expenses:Weekly Expenses", accounts);
+    EXPECT_EQ (change.moved_from, (std::vector<std::string> {"Expenses:Shopping", "Expenses:Dining"}));
+    auto read = settings (change.json);
+    ASSERT_EQ (read.businesses.size (), 2u);
+    EXPECT_EQ (read.businesses[0].text, "Corner Market");
+    EXPECT_EQ (read.businesses[1].account, "Expenses:Weekly Expenses");
+    // An account left with no names is taken out.
+    EXPECT_EQ (change.json.find ("Expenses:Dining"), std::string::npos) << change.json;
+}
+
+TEST (CategorizeRules, bad_settings_or_words_are_refused)
+{
+    EXPECT_THROW (add_business ("{not json", "Exxon", "Expenses:Auto:Fuel", accounts), std::invalid_argument);
+    EXPECT_THROW (add_business ("[1, 2]", "Exxon", "Expenses:Auto:Fuel", accounts), std::invalid_argument);
+    EXPECT_THROW (add_business (R"({"businesses": "Exxon"})", "Exxon", "Expenses:Auto:Fuel", accounts),
+                  std::invalid_argument);
+    EXPECT_THROW (add_business ("{}", " - ", "Expenses:Auto:Fuel", accounts), std::invalid_argument);
+}
+
+TEST (CategorizeRules, the_new_rule_is_used)
+{
+    auto change = add_business ("{}", "Maple Plaza", "Expenses:Shopping", accounts);
+    RememberedEntries remembered;
+    LocalCategorizer categorizer {settings (change.json), accounts, {}, remembered};
+    auto answer = categorizer.suggest_one ({"ATM W/D 4411 MAPLE PLAZA BANK", ""});
+    ASSERT_TRUE (answer);
+    EXPECT_EQ (answer->account, "Expenses:Shopping");
+    EXPECT_EQ (answer->certainty, 1.0);
 }
 
 // Keeping the file and the book's copy in step

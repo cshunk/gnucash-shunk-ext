@@ -19,6 +19,20 @@ is added to your books until you click OK, and you can change any category first
 - A category you choose yourself is never replaced.
 - When you click OK, the categories you accepted are learned, for later imports.
 
+### Making a rule
+
+To say that a business always belongs in one account, select one or more of its transactions,
+right-click, and choose **Make a categorizer rule…**. The dialog offers the words the selected
+transactions share, leaving out numbers such as store and card numbers. Shorten them to the part that
+names the business (for example "Maple Plaza"), choose the account, and click **Make Rule**. The
+dialog shows how many transactions in the window the words apply to, as you type.
+
+The rule is added to the business names in your settings file (or to the book's copy, if Preferences
+names no file), and the book's copy follows. Every transaction in the window that the rule applies
+to gets its account at once, except those whose category you chose yourself; the selected ones count
+as chosen by you. If the same words already meant another account, they are moved, since a business
+name means only one account. Adding a rule lays the settings file out afresh, keeping what it says.
+
 A transaction's *category* is the account on its other side, such as `Expenses:Groceries`.
 
 ## How it decides

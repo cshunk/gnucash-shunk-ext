@@ -7,6 +7,8 @@
  * Copyright (C) 2012 Robert Fewell                                 *
  * Modified 2026-12-25 for gnucash-shunk-ext: categories suggested  *
  * by the local categorizer, with how sure each one is.             *
+ * Modified 2026-12-25: making a categorizer rule from the selected *
+ * rows.                                                            *
  *                                                                  *
  * This program is free software; you can redistribute it and/or    *
  * modify it under the terms of the GNU General Public License as   *
@@ -56,6 +58,9 @@
 #include "import-settings.h"
 #include "import-backend.h"
 #include "import-categorize.hpp"
+#include "gnc-account-sel.h"
+#include "gnc-categorize-rules.hpp"
+#include "gnc-categorize-text.hpp"
 #include "import-account-matcher.h"
 #include "import-pending-matches.h"
 #include "gnc-component-manager.h"
@@ -138,6 +143,8 @@ enum downloaded_cols
 /* Define log domain for extended debugging of matcher */
 #define G_MOD_IMPORT_MATCHER "gnc.import.main-matcher"
 /*static QofLogModule log_module = GNC_MOD_IMPORT;*/
+namespace cat = gnc::categorize;
+
 static QofLogModule log_module = G_MOD_IMPORT_MATCHER;
 
 static const gpointer one = GINT_TO_POINTER (1);
@@ -1348,6 +1355,178 @@ gnc_gen_trans_row_changed_cb (GtkTreeSelection *selection,
     LEAVE("");
 }
 
+/* The rows a rule is made from, and what the dialog shows about them. */
+struct RuleDialog
+{
+    GNCImportMainMatcher *info;
+    GtkWidget *words;
+    GtkWidget *applies;
+};
+
+/* Every top-level row of the matcher, with its transaction. */
+template <typename F> static void
+for_each_row (GNCImportMainMatcher *info, F&& f)
+{
+    auto model = gtk_tree_view_get_model (info->view);
+    GtkTreeIter iter;
+    for (auto valid = gtk_tree_model_get_iter_first (model, &iter); valid;
+         valid = gtk_tree_model_iter_next (model, &iter))
+    {
+        GNCImportTransInfo *trans_info;
+        gtk_tree_model_get (model, &iter, DOWNLOADED_COL_DATA, &trans_info, -1);
+        f (model, &iter, trans_info);
+    }
+}
+
+static void
+make_rule_words_changed_cb (GtkEditable *editable, RuleDialog *dialog)
+{
+    std::string words {gtk_entry_get_text (GTK_ENTRY (dialog->words))};
+    int rows = 0, applies = 0;
+    for_each_row (dialog->info, [&](GtkTreeModel*, GtkTreeIter*, GNCImportTransInfo *trans_info)
+    {
+        ++rows;
+        if (ImportCategorizer::rule_applies (words, trans_info))
+            ++applies;
+    });
+    auto text = g_strdup_printf (ngettext ("It applies to %d of the %d transaction in this window.",
+                                           "It applies to %d of the %d transactions in this window.", rows),
+                                 applies, rows);
+    gtk_label_set_text (GTK_LABEL (dialog->applies), text);
+    g_free (text);
+}
+
+/* Makes a business-name rule for the local categorizer from the selected rows: the words they share
+ * and their account, both of which the user can change. The rule goes into the settings, and every
+ * row it applies to gets its account at once. */
+static void
+gnc_gen_trans_make_rule_cb (GtkMenuItem *menuitem, GNCImportMainMatcher *info)
+{
+    if (!info->categorizer)
+        return;
+    auto treeview = GTK_TREE_VIEW (info->view);
+    auto model = gtk_tree_view_get_model (treeview);
+    std::vector<GNCImportTransInfo*> selected;
+    std::vector<std::string> descriptions;
+    Account *common = nullptr;
+    bool same_account = true;
+    for (const auto& ref : get_treeview_selection_refs (treeview, model))
+    {
+        auto path = gtk_tree_row_reference_get_path (ref.get ());
+        GtkTreeIter iter;
+        bool top = gtk_tree_path_get_depth (path) == 1 && gtk_tree_model_get_iter (model, &iter, path);
+        gtk_tree_path_free (path);
+        if (!top)
+            continue;
+        GNCImportTransInfo *trans_info;
+        gtk_tree_model_get (model, &iter, DOWNLOADED_COL_DATA, &trans_info, -1);
+        if (gnc_import_TransInfo_is_balanced (trans_info))
+            continue;
+        auto desc = xaccTransGetDescription (gnc_import_TransInfo_get_trans (trans_info));
+        descriptions.emplace_back (desc ? desc : "");
+        auto dest = gnc_import_TransInfo_get_destacc (trans_info);
+        if (selected.empty ())
+            common = dest;
+        else if (dest != common)
+            same_account = false;
+        selected.push_back (trans_info);
+    }
+    if (selected.empty ())
+        return;
+
+    auto dialog = gtk_dialog_new_with_buttons (_("Make a Categorizer Rule"), GTK_WINDOW (info->main_widget),
+                                               static_cast<GtkDialogFlags>(GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT),
+                                               _("_Cancel"), GTK_RESPONSE_CANCEL,
+                                               _("_Make Rule"), GTK_RESPONSE_OK, nullptr);
+    gtk_dialog_set_default_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+    auto grid = gtk_grid_new ();
+    gtk_grid_set_row_spacing (GTK_GRID (grid), 6);
+    gtk_grid_set_column_spacing (GTK_GRID (grid), 12);
+    gtk_container_set_border_width (GTK_CONTAINER (grid), 12);
+    gtk_box_pack_start (GTK_BOX (gtk_dialog_get_content_area (GTK_DIALOG (dialog))), grid, true, true, 0);
+
+    auto intro = gtk_label_new (_("Imported transactions whose text contains these words, as whole words, "
+                                  "will be put in this account. Shorten the words to the part that names "
+                                  "the business."));
+    gtk_label_set_line_wrap (GTK_LABEL (intro), true);
+    gtk_label_set_max_width_chars (GTK_LABEL (intro), 60);
+    gtk_label_set_xalign (GTK_LABEL (intro), 0);
+    gtk_grid_attach (GTK_GRID (grid), intro, 0, 0, 2, 1);
+
+    auto words_label = gtk_label_new_with_mnemonic (_("_Words"));
+    gtk_label_set_xalign (GTK_LABEL (words_label), 0);
+    auto words = gtk_entry_new ();
+    gtk_entry_set_text (GTK_ENTRY (words), cat::rule_text_for (descriptions).c_str ());
+    gtk_entry_set_activates_default (GTK_ENTRY (words), true);
+    gtk_widget_set_hexpand (words, true);
+    gtk_label_set_mnemonic_widget (GTK_LABEL (words_label), words);
+    gtk_grid_attach (GTK_GRID (grid), words_label, 0, 1, 1, 1);
+    gtk_grid_attach (GTK_GRID (grid), words, 1, 1, 1, 1);
+
+    auto account_label = gtk_label_new_with_mnemonic (_("_Account"));
+    gtk_label_set_xalign (GTK_LABEL (account_label), 0);
+    auto account_sel = gnc_account_sel_new ();
+    gnc_account_sel_set_account (GNC_ACCOUNT_SEL (account_sel), same_account ? common : nullptr, false);
+    gtk_label_set_mnemonic_widget (GTK_LABEL (account_label), account_sel);
+    gtk_grid_attach (GTK_GRID (grid), account_label, 0, 2, 1, 1);
+    gtk_grid_attach (GTK_GRID (grid), account_sel, 1, 2, 1, 1);
+
+    auto applies = gtk_label_new ("");
+    gtk_label_set_xalign (GTK_LABEL (applies), 0);
+    gtk_grid_attach (GTK_GRID (grid), applies, 0, 3, 2, 1);
+
+    RuleDialog state {info, words, applies};
+    g_signal_connect (words, "changed", G_CALLBACK (make_rule_words_changed_cb), &state);
+    make_rule_words_changed_cb (GTK_EDITABLE (words), &state);
+    gtk_widget_show_all (dialog);
+
+    while (gtk_dialog_run (GTK_DIALOG (dialog)) == GTK_RESPONSE_OK)
+    {
+        std::string name {gtk_entry_get_text (GTK_ENTRY (words))};
+        auto account = gnc_account_sel_get_account (GNC_ACCOUNT_SEL (account_sel));
+        if (cat::joined (name).empty ())
+        {
+            gnc_error_dialog (GTK_WINDOW (dialog), "%s", _("Enter the words that name the business."));
+            continue;
+        }
+        if (!account)
+        {
+            gnc_error_dialog (GTK_WINDOW (dialog), "%s", _("Choose the account for the rule."));
+            continue;
+        }
+        auto result = info->categorizer->add_rule (name, account);
+        if (result.failed)
+        {
+            gnc_error_dialog (GTK_WINDOW (dialog), "%s", result.message.c_str ());
+            break;
+        }
+        auto reason = g_strdup_printf (_("Contains “%s”, from the rule just made"), name.c_str ());
+        for_each_row (info, [&](GtkTreeModel *model, GtkTreeIter *iter, GNCImportTransInfo *trans_info)
+        {
+            if (gnc_import_TransInfo_get_action (trans_info) != GNCImport_ADD ||
+                gnc_import_TransInfo_is_balanced (trans_info) ||
+                !ImportCategorizer::rule_applies (name, trans_info))
+                return;
+            auto split = gnc_import_TransInfo_get_fsplit (trans_info);
+            if (xaccSplitGetAccount (split) == account)
+                return;
+            if (std::find (selected.begin (), selected.end (), trans_info) != selected.end ())
+                gnc_import_TransInfo_set_destacc (trans_info, account, true);
+            else if (!gnc_import_TransInfo_get_destacc_selected_manually (trans_info))
+                gnc_import_TransInfo_set_suggested_destacc (trans_info, account, 1.0, reason);
+            else
+                return;
+            defer_bal_computation (info, account);
+            refresh_model_row (info, model, iter, trans_info);
+        });
+        g_free (reason);
+        if (!result.message.empty ())
+            gnc_info_dialog (GTK_WINDOW (info->main_widget), "%s", result.message.c_str ());
+        break;
+    }
+    gtk_widget_destroy (dialog);
+}
+
 static void
 gnc_gen_trans_view_popup_menu (GtkTreeView *treeview,
                                GdkEvent *event,
@@ -1451,6 +1630,12 @@ gnc_gen_trans_view_popup_menu (GtkTreeView *treeview,
     add_menu_item (N_("_Reset all edits"),
                    can_undo_edits,
                    G_CALLBACK (gnc_gen_trans_reset_edits_cb));
+
+    /* Translators: Menu entry, no full stop. It makes a rule for the local categorizer from the
+     * selected transactions' payee. */
+    add_menu_item (N_("Make a categorizer _rule…"),
+                   info->categorizer && can_assign_acct,
+                   G_CALLBACK (gnc_gen_trans_make_rule_cb));
 
     gtk_menu_attach_to_widget (GTK_MENU (menu), GTK_WIDGET (treeview), NULL);
 

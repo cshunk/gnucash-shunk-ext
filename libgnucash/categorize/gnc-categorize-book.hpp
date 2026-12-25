@@ -100,6 +100,22 @@ struct SyncResult
  *  never changed. */
 SyncResult sync_settings (QofBook* book, const std::filesystem::path& file);
 
+struct AddRuleResult
+{
+    /** The settings now in use, if the rule was added (or was already there). */
+    std::optional<std::string> settings;
+    /** What was done or went wrong, for the user, translated; empty if there is nothing to say. */
+    std::string message;
+    /** Whether it went wrong. */
+    bool failed = false;
+};
+
+/** Adds a business-name rule (see add_business) to the settings, which are first brought into step
+ *  with sync_settings. The settings file is written if there is a path, and the book's copy follows
+ *  it; with an empty path only the book's copy is changed. */
+AddRuleResult add_business_rule (QofBook* book, const std::filesystem::path& file, const std::string& name,
+                                 const std::string& account);
+
 } // namespace gnc::categorize
 
 #endif

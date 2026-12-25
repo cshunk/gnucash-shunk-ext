@@ -29,6 +29,7 @@
 #include <glib.h>
 
 #include "gnc-categorize-book.hpp"
+#include "gnc-categorize-text.hpp"
 #include "gnc-categorize-prefs.h"
 #include "gnc-prefs.h"
 
@@ -170,4 +171,29 @@ ImportCategorizer::save ()
     {
         PWARN ("The local categorizer's remembered entries couldn't be saved: %s", error.what ());
     }
+}
+
+cat::AddRuleResult
+ImportCategorizer::add_rule (const std::string& name, Account* account)
+{
+    auto result = cat::add_business_rule (m_book, settings_file (), name, full_name (account));
+    if (!result.settings)
+        return result;
+    auto loaded = cat::read_settings (*result.settings, m_accounts);
+    for (auto& problem : loaded.problems)
+        PWARN ("Categorizer settings: %s", problem.c_str ());
+    m_settings = std::move (loaded.settings);
+    // Each account's categorizer holds a copy of the settings, so they are made again when needed.
+    m_by_account.clear ();
+    return result;
+}
+
+bool
+ImportCategorizer::rule_applies (const std::string& name, GNCImportTransInfo* info)
+{
+    auto wanted = cat::joined (name);
+    if (wanted.empty ())
+        return false;
+    auto entry = cat::entry_of (gnc_import_TransInfo_get_fsplit (info));
+    return cat::has_words (cat::tokens (cat::entry_text (entry)), wanted);
 }

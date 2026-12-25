@@ -220,6 +220,29 @@ TEST_F (ImportCategorizeTest, what_was_learned_is_kept_for_the_next_import)
 }
 
 /** The engine's object types must be registered before any book is made. */
+TEST_F (ImportCategorizeTest, a_rule_made_in_the_window_is_used_at_once)
+{
+    // Past transactions put this payee elsewhere; the rule says where it belongs now.
+    past ("MAPLE PLAZA 0042", m_food, 1);
+    ImportCategorizer categorizer {m_book, {}};
+    auto row = imported ("ATM W/D 4411 MAPLE PLAZA 12/01");
+    auto other = imported ("CORNER PETROL STOP");
+    EXPECT_TRUE (ImportCategorizer::rule_applies ("Maple Plaza", row));
+    EXPECT_FALSE (ImportCategorizer::rule_applies ("Maple Plaza", other));
+    EXPECT_FALSE (ImportCategorizer::rule_applies ("Maple Plazas", row));
+
+    // With no settings file in Preferences, the rule goes into the book's copy.
+    auto result = categorizer.add_rule ("Maple Plaza", m_fuel);
+    EXPECT_FALSE (result.failed) << result.message;
+    auto kept = cat::book_settings (m_book);
+    ASSERT_TRUE (kept);
+    EXPECT_NE (kept->find ("Maple Plaza"), std::string::npos);
+
+    auto next = imported ("MAPLE PLAZA KIOSK");
+    categorizer.suggest (next);
+    EXPECT_EQ (gnc_import_TransInfo_get_destacc (next), m_fuel);
+}
+
 class Engine : public testing::Environment
 {
     void SetUp () override
