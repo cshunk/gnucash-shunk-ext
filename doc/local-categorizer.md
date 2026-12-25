@@ -84,6 +84,23 @@ When the file changes, the remembered entries are forgotten, so that your new ru
 The remembered entries are kept on each computer, in the `categorize` folder of GnuCash's user data
 folder, one file per book.
 
+## The copy in the book
+
+GnuCash keeps a copy of the settings in the book itself, so that they are saved with it, go to the
+cloud with it, and reach your other computers. Other versions of GnuCash keep the copy without using
+it. The file and the copy are brought into step when a book is opened, and when you choose a
+different file in Preferences:
+
+- If only the file changed, the book takes the file's version (save the book to keep it).
+- If only the book changed (on another computer), the file is rewritten from the book.
+- If there is no file at the path in Preferences, it is written from the book. With no path set, the
+  book's copy is used as it is.
+- If both changed, the file wins, and the book's version is saved beside it, as
+  `<file>.from-book.json`, so that you can compare them; GnuCash tells you when that happens.
+
+Each computer remembers, for each book, which version it last brought into step, in the same
+`categorize` folder (`<book id>.sync`).
+
 ## Measuring it on your book
 
 `gnucash-cli` can show how well the local categorizer would have done on your recent transactions:
@@ -97,7 +114,8 @@ transactions only, counting each as accepted before going on to the next. It pri
 suggestions were used and right, used and wrong, below the threshold, or missing, for all of them and
 for those from OFX or QFX imports, with counts by method and the time taken. It prints only counts,
 never your transactions. It opens the book read-only and changes nothing, and it doesn't use or change
-the remembered entries.
+the remembered entries. Without `--categorizer-settings`, it uses the copy kept in the book, if
+there is one.
 
 To see which transactions it missed or got wrong, add `--categorizer-details`. It then also lists
 each of them, with its text, its real category and any suggestion. This is for your own screen: it

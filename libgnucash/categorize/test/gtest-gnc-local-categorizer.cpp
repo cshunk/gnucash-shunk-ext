@@ -29,6 +29,7 @@
 #include <glib.h>
 
 #include "gnc-categorize-settings.hpp"
+#include "gnc-categorize-sync.hpp"
 #include "gnc-categorize-text.hpp"
 #include "gnc-local-categorizer.hpp"
 
@@ -223,6 +224,60 @@ TEST (CategorizeSettings, the_fingerprint_follows_the_content)
 {
     EXPECT_EQ (settings ("{}").fingerprint, settings ("{}").fingerprint);
     EXPECT_NE (settings ("{}").fingerprint, settings (R"({"threshold": 0.8})").fingerprint);
+}
+
+// Keeping the file and the book's copy in step
+
+TEST (CategorizeSync, nothing_anywhere)
+{
+    auto plan = plan_sync (std::nullopt, std::nullopt, std::nullopt, true);
+    EXPECT_FALSE (plan.settings);
+    EXPECT_FALSE (plan.write_book || plan.write_file);
+}
+
+TEST (CategorizeSync, a_new_file_goes_into_the_book)
+{
+    auto plan = plan_sync ("A", std::nullopt, std::nullopt, true);
+    EXPECT_EQ (plan.settings, "A");
+    EXPECT_TRUE (plan.write_book);
+    EXPECT_FALSE (plan.write_file);
+    EXPECT_EQ (plan.checksum, settings_checksum ("A"));
+}
+
+TEST (CategorizeSync, a_computer_without_the_file_gets_it_from_the_book)
+{
+    auto plan = plan_sync (std::nullopt, "B", std::nullopt, true);
+    EXPECT_EQ (plan.settings, "B");
+    EXPECT_TRUE (plan.write_file);
+    EXPECT_FALSE (plan_sync (std::nullopt, "B", std::nullopt, false).write_file); // no path set
+}
+
+TEST (CategorizeSync, the_side_that_changed_wins)
+{
+    auto last = settings_checksum ("old");
+    auto edited = plan_sync ("new", "old", last, true);
+    EXPECT_EQ (edited.settings, "new");
+    EXPECT_TRUE (edited.write_book);
+    EXPECT_FALSE (edited.write_file || edited.keep_book_copy);
+
+    auto elsewhere = plan_sync ("old", "new", last, true);
+    EXPECT_EQ (elsewhere.settings, "new");
+    EXPECT_TRUE (elsewhere.write_file);
+    EXPECT_FALSE (elsewhere.write_book);
+
+    auto same = plan_sync ("same", "same", last, true);
+    EXPECT_FALSE (same.write_book || same.write_file);
+    EXPECT_EQ (same.checksum, settings_checksum ("same"));
+}
+
+TEST (CategorizeSync, when_both_changed_the_file_wins_and_the_book_is_kept)
+{
+    auto plan = plan_sync ("mine", "theirs", settings_checksum ("old"), true);
+    EXPECT_EQ (plan.settings, "mine");
+    EXPECT_TRUE (plan.write_book);
+    EXPECT_EQ (plan.keep_book_copy, "theirs");
+    // Never synced on this computer: the same.
+    EXPECT_EQ (plan_sync ("mine", "theirs", std::nullopt, true).keep_book_copy, "theirs");
 }
 
 // The methods

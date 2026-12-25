@@ -24,7 +24,21 @@
 
 #include "gnc-categorize-prefs.h"
 
+#include <filesystem>
+#include <string>
+
 #include <glib/gi18n.h>
+
+#include "gnc-categorize-book.hpp"
+#include "gnc-engine.h"
+#include "gnc-ui-util.h"
+#include "gnc-hooks.h"
+#include "gnc-prefs.h"
+#include "gnc-session.h"
+#include "gnc-ui.h"
+#include "qof.h"
+
+static QofLogModule log_module = GNC_MOD_GUI;
 
 namespace
 {
@@ -42,7 +56,76 @@ entry_beside (GtkWidget* button)
     return entry;
 }
 
+/** The settings file's path from Preferences; empty if none is set. */
+std::filesystem::path
+settings_file ()
+{
+    auto text = gnc_prefs_get_string (GNC_PREFS_GROUP_CATEGORIZE, GNC_PREF_CATEGORIZER_SETTINGS);
+    std::string utf8 {text ? text : ""};
+    g_free (text);
+    return std::filesystem::path {std::u8string {utf8.begin (), utf8.end ()}};
+}
+
+void
+sync_now (QofBook* book)
+{
+    if (!book)
+        return;
+    auto result = gnc::categorize::sync_settings (book, settings_file ());
+    if (result.message.empty ())
+        return;
+    if (!result.warning)
+    {
+        PINFO ("%s", result.message.c_str ());
+        return;
+    }
+    // Not modal, so that it can't block a window that is opening.
+    auto dialog = gtk_message_dialog_new (gnc_ui_get_main_window (nullptr), GTK_DIALOG_DESTROY_WITH_PARENT,
+                                          GTK_MESSAGE_WARNING, GTK_BUTTONS_CLOSE, "%s",
+                                          _("Local categorizer settings"));
+    gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (dialog), "%s", result.message.c_str ());
+    g_signal_connect (dialog, "response", G_CALLBACK (gtk_widget_destroy), nullptr);
+    gtk_widget_show (dialog);
+}
+
+void
+book_opened (QofSession* session, gpointer)
+{
+    sync_now (qof_session_get_book (session));
+}
+
+guint s_pending = 0;
+
+/** The entry in Preferences changes the path as each key is typed: wait until typing stops, and
+ *  only follow a path to a file that exists, so that no file is written at a half-typed path. */
+gboolean
+path_settled (gpointer)
+{
+    s_pending = 0;
+    std::error_code error;
+    auto file = settings_file ();
+    if (gnc_current_session_exist () && (file.empty () || std::filesystem::is_regular_file (file, error)))
+        sync_now (gnc_get_current_book ());
+    return G_SOURCE_REMOVE;
+}
+
+void
+path_changed (gpointer, gchar*, gpointer)
+{
+    if (s_pending)
+        g_source_remove (s_pending);
+    s_pending = g_timeout_add_seconds (2, path_settled, nullptr);
+}
+
 } // namespace
+
+void
+gnc_categorize_init (void)
+{
+    gnc_hook_add_dangler (HOOK_BOOK_OPENED, (GFunc)book_opened, nullptr, nullptr);
+    gnc_prefs_register_cb (GNC_PREFS_GROUP_CATEGORIZE, GNC_PREF_CATEGORIZER_SETTINGS,
+                           (gpointer)path_changed, nullptr);
+}
 
 void
 gnc_categorize_prefs_browse_cb (GtkButton* button, gpointer)

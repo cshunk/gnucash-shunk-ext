@@ -2,6 +2,7 @@
  * gnc-gnome-utils.c -- utility functions for gnome for GnuCash     *
  * Copyright (C) 2001 Linux Developers Group                        *
  * Modified 2026-12-21 for gnucash-shunk-ext: cloud saving.     *
+ * Modified 2026-12-24 for gnucash-shunk-ext: categorizer settings.*
  *                                                                  *
  * This program is free software; you can redistribute it and/or    *
  * modify it under the terms of the GNU General Public License as   *
@@ -32,6 +33,7 @@
 #include "gnc-ui.h"
 #include "gnc-file.h"
 #include "gnc-file-cloud.h"
+#include "gnc-categorize-prefs.h"
 #include "gnc-hooks.h"
 #include "gnc-filepath-utils.h"
 #include "gnc-menu-extensions.h"
@@ -642,6 +644,7 @@ gnc_gui_init(void)
 
     gnc_file_set_shutdown_callback (gnc_shutdown);
     gnc_file_cloud_init ();
+    gnc_categorize_init ();
 
     main_window = gnc_main_window_new ();
     // Bug#350993:

@@ -197,6 +197,14 @@ Gnucash::check_categorizer (const std::string& file, int months, const std::opti
             std::cout << "  " << problem << "\n";
         settings = std::move (loaded.settings);
     }
+    else if (auto copy = cat::book_settings (book))
+    {
+        auto loaded = cat::read_settings (*copy, accounts);
+        std::cout << _("the copy kept in the book") << "\n";
+        for (auto& problem : loaded.problems)
+            std::cout << "  " << problem << "\n";
+        settings = std::move (loaded.settings);
+    }
     else
         std::cout << _("none") << "\n";
 

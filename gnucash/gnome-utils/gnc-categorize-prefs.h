@@ -36,6 +36,11 @@ extern "C" {
  *  button, which saves it. Found by name from dialog-preferences.glade. */
 void gnc_categorize_prefs_browse_cb (GtkButton* button, gpointer user_data);
 
+/** Keeps the settings file and the book's copy of it in step: when a book is opened, and when the
+ *  path in Preferences changes to a file that exists. The book's copy is saved with the book, so it
+ *  goes to the cloud with it, and is written out to the file on a computer that lacks it. */
+void gnc_categorize_init (void);
+
 #ifdef __cplusplus
 }
 #endif

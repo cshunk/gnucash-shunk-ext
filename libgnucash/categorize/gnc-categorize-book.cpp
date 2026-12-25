@@ -26,8 +26,15 @@
 #include <memory>
 #include <string_view>
 
+#include <fstream>
+#include <iterator>
+
 #include <glib/gi18n.h>
 #include <gnc-filepath-utils.h>
+#include <qofinstance-p.h>
+
+#include "gnc-categorize-messages.hpp"
+#include "gnc-categorize-sync.hpp"
 
 namespace gnc::categorize
 {
@@ -194,13 +201,139 @@ past_transactions (QofBook* book, const Account* importing_into, time64 before)
     return data.result;
 }
 
+namespace
+{
+
 std::filesystem::path
-remembered_file (QofBook* book)
+book_file (QofBook* book, const char* extension)
 {
     Text id {guid_to_string (qof_instance_get_guid (QOF_INSTANCE (book))), g_free};
     std::string folder {gnc_userdata_dir ()};
     return std::filesystem::path {std::u8string {folder.begin (), folder.end ()}} / "categorize"
-        / (std::string {id.get ()} + ".json");
+        / (std::string {id.get ()} + extension);
+}
+
+const Path settings_path {"gnucash-shunk-ext", "categorizer-settings"};
+
+std::optional<std::string>
+read_text (const std::filesystem::path& file)
+{
+    std::error_code error;
+    if (file.empty () || !std::filesystem::is_regular_file (file, error))
+        return std::nullopt;
+    std::ifstream in {file, std::ios::binary};
+    if (!in)
+        return std::nullopt;
+    return std::string {std::istreambuf_iterator<char> {in}, {}};
+}
+
+/** Writes beside the file, then replaces it, so that a crash never leaves half a file. */
+bool
+write_text (const std::filesystem::path& file, const std::string& text)
+{
+    std::error_code error;
+    if (file.has_parent_path ())
+        std::filesystem::create_directories (file.parent_path (), error);
+    auto temporary = file;
+    temporary += ".new";
+    {
+        std::ofstream out {temporary, std::ios::binary | std::ios::trunc};
+        out << text;
+        if (!out.flush ())
+            return false;
+    }
+    std::filesystem::rename (temporary, file, error);
+    return !error;
+}
+
+std::string
+shown (const std::filesystem::path& file)
+{
+    auto text = file.u8string ();
+    return {text.begin (), text.end ()};
+}
+
+} // namespace
+
+std::filesystem::path
+remembered_file (QofBook* book)
+{
+    return book_file (book, ".json");
+}
+
+std::optional<std::string>
+book_settings (QofBook* book)
+{
+    auto value = qof_instance_get_path_kvp<const char*> (QOF_INSTANCE (book), settings_path);
+    if (!value || !*value)
+        return std::nullopt;
+    return std::string {*value};
+}
+
+void
+set_book_settings (QofBook* book, const std::string& settings)
+{
+    qof_book_begin_edit (book);
+    // The slot takes ownership of the string.
+    qof_instance_set_path_kvp<const char*> (QOF_INSTANCE (book), g_strdup (settings.c_str ()), settings_path);
+    qof_instance_set_dirty (QOF_INSTANCE (book));
+    qof_book_commit_edit (book);
+}
+
+SyncResult
+sync_settings (QofBook* book, const std::filesystem::path& file)
+{
+    SyncResult result;
+    auto state_file = book_file (book, ".sync");
+    auto last = read_text (state_file);
+    auto plan = plan_sync (read_text (file), book_settings (book), last, !file.empty ());
+    result.settings = plan.settings;
+    if (!plan.settings)
+        return result;
+
+    auto writable = !qof_book_is_readonly (book);
+    if (plan.write_book && !writable)
+        plan.write_book = false, plan.keep_book_copy.reset ();
+    if (plan.keep_book_copy)
+    {
+        auto copy = file;
+        copy += ".from-book.json";
+        if (!write_text (copy, *plan.keep_book_copy))
+        {
+            result.message = message (_("The categorizer settings changed both in “%s” and in the book, and "
+                                        "the book's version couldn't be saved beside the file, so nothing was changed."),
+                                      shown (file).c_str ());
+            result.warning = true;
+            result.settings = book_settings (book);
+            return result;
+        }
+        result.message = message (_("The categorizer settings changed both in “%s” and in the book. The file's "
+                                    "version is now used and kept in the book; the book's version was saved in “%s”."),
+                                  shown (file).c_str (), shown (copy).c_str ());
+        result.warning = true;
+    }
+    if (plan.write_book)
+    {
+        set_book_settings (book, *plan.settings);
+        if (result.message.empty ())
+            result.message = message (_("The categorizer settings from “%s” were put into the book, "
+                                        "to be saved with it."), shown (file).c_str ());
+    }
+    if (plan.write_file)
+    {
+        if (write_text (file, *plan.settings))
+            result.message = message (_("The categorizer settings file “%s” was updated from the book."),
+                                      shown (file).c_str ());
+        else
+        {
+            result.message = message (_("The categorizer settings file “%s” couldn't be written."),
+                                      shown (file).c_str ());
+            result.warning = true;
+        }
+    }
+    if (plan.write_book || plan.write_file || !last || *last != plan.checksum)
+        write_text (state_file, plan.checksum);
+    return result;
 }
 
 } // namespace gnc::categorize

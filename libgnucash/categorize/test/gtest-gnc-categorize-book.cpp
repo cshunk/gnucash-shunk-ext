@@ -26,6 +26,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 
 #include <cashobjects.h>
 #include <gnc-commodity.h>
@@ -190,6 +193,67 @@ TEST_F (BookTest, several_splits_are_left_out)
     EXPECT_TRUE (past_transactions (m_book, nullptr).empty ());
 }
 
+TEST_F (BookTest, the_settings_are_kept_in_the_book)
+{
+    EXPECT_FALSE (book_settings (m_book));
+    set_book_settings (m_book, R"({"threshold": 0.8})");
+    EXPECT_EQ (book_settings (m_book), R"({"threshold": 0.8})");
+    EXPECT_TRUE (qof_book_session_not_saved (m_book));
+}
+
+namespace
+{
+std::string
+read (const std::filesystem::path& file)
+{
+    std::ifstream in {file, std::ios::binary};
+    return {std::istreambuf_iterator<char> {in}, {}};
+}
+void
+write (const std::filesystem::path& file, const std::string& text)
+{
+    std::ofstream {file, std::ios::binary} << text;
+}
+}
+
+TEST_F (BookTest, sync_settings_moves_them_between_file_and_book)
+{
+    auto folder = std::filesystem::path {g_getenv ("GNC_DATA_HOME")} / "sync-test";
+    std::filesystem::create_directories (folder);
+    auto file = folder / "rules.json";
+
+    // The file goes into the book.
+    write (file, "one");
+    auto result = sync_settings (m_book, file);
+    EXPECT_EQ (result.settings, "one");
+    EXPECT_EQ (book_settings (m_book), "one");
+    EXPECT_FALSE (result.warning);
+
+    // Another computer changed the book: the file follows.
+    set_book_settings (m_book, "two");
+    result = sync_settings (m_book, file);
+    EXPECT_EQ (result.settings, "two");
+    EXPECT_EQ (read (file), "two");
+
+    // Both changed: the file wins, the book's version is kept beside it.
+    write (file, "mine");
+    set_book_settings (m_book, "theirs");
+    result = sync_settings (m_book, file);
+    EXPECT_TRUE (result.warning);
+    EXPECT_EQ (book_settings (m_book), "mine");
+    auto copy = file;
+    copy += ".from-book.json";
+    EXPECT_EQ (read (copy), "theirs");
+
+    // No file on this computer: written from the book.
+    std::filesystem::remove (file);
+    EXPECT_EQ (sync_settings (m_book, file).settings, "mine");
+    EXPECT_EQ (read (file), "mine");
+
+    // No path: the book's copy, and nothing written.
+    EXPECT_EQ (sync_settings (m_book, {}).settings, "mine");
+}
+
 TEST_F (BookTest, the_remembered_file_is_named_for_the_book)
 {
     auto file = remembered_file (m_book);
@@ -203,10 +267,21 @@ class Engine : public testing::Environment
 {
     void SetUp () override
     {
+        // Keep the test's files out of the user's own GnuCash folder.
+        auto folder = g_dir_make_tmp ("gnc-categorize-book-XXXXXX", nullptr);
+        g_setenv ("GNC_DATA_HOME", folder, TRUE);
+        m_folder = folder;
+        g_free (folder);
         qof_init ();
         cashobjects_register ();
     }
-    void TearDown () override { qof_close (); }
+    void TearDown () override
+    {
+        qof_close ();
+        std::error_code error;
+        std::filesystem::remove_all (m_folder, error);
+    }
+    std::filesystem::path m_folder;
 };
 
 static auto engine = testing::AddGlobalTestEnvironment (new Engine);

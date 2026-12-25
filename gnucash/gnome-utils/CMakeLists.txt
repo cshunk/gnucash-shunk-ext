@@ -1,6 +1,7 @@
 # Note that gnucash/gnome-utils CANNOT depend on gnucash/gnome!
 # Modified 2026-12-21 for gnucash-shunk-ext: cloud saving.
-# Modified 2026-12-24 for gnucash-shunk-ext: the Browse button for the categorizer's settings file.
+# Modified 2026-12-24 for gnucash-shunk-ext: the Browse button for the categorizer's settings file,
+#   and keeping that file in step with the book.
 
 add_subdirectory(test)
 
@@ -211,6 +212,7 @@ add_library (gnc-gnome-utils
 target_link_libraries(gnc-gnome-utils
     gnc-app-utils
     gnc-cloud
+    gnc-categorize-book
     gnc-engine
     gnc-expressions
     gnc-locale-tax

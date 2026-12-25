@@ -5,6 +5,7 @@ add_subdirectory(test)
 
 set(categorize_HEADERS
   gnc-categorize.hpp
+  gnc-categorize-sync.hpp
   gnc-categorize-messages.hpp
   gnc-categorize-settings.hpp
   gnc-categorize-text.hpp
@@ -16,6 +17,7 @@ set(categorize_book_SOURCES gnc-categorize-book.cpp)
 
 set(categorize_SOURCES
   gnc-categorize-settings.cpp
+  gnc-categorize-sync.cpp
   gnc-categorize-text.cpp
   gnc-local-categorizer.cpp
 )

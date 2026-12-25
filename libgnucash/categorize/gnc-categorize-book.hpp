@@ -77,6 +77,29 @@ std::vector<PastTransaction> past_transactions (QofBook* book, const Account* im
  *  folder, on this computer only. */
 std::filesystem::path remembered_file (QofBook* book);
 
+/** The book's copy of the local categorizer's settings, if it has one. It is kept in the book's own
+ *  data (the slot gnucash-shunk-ext/categorizer-settings), so that it is saved with the book and goes
+ *  to the cloud with it. Other GnuCash versions keep it without using it. */
+std::optional<std::string> book_settings (QofBook* book);
+
+/** Puts settings into the book, which then needs saving. */
+void set_book_settings (QofBook* book, const std::string& settings);
+
+struct SyncResult
+{
+    /** The settings to use; nothing if there are none. */
+    std::optional<std::string> settings;
+    /** What was done, for the user, translated; empty if nothing. */
+    std::string message;
+    /** Whether something went wrong, or both sides had changed. */
+    bool warning = false;
+};
+
+/** Brings the settings file and the book's copy into step (see plan_sync), and returns the settings
+ *  to use. With an empty path, the book's copy is used, and no file is written. A read-only book is
+ *  never changed. */
+SyncResult sync_settings (QofBook* book, const std::filesystem::path& file);
+
 } // namespace gnc::categorize
 
 #endif
