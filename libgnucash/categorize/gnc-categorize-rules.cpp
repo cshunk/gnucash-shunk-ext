@@ -40,17 +40,53 @@ namespace gnc::categorize
 namespace
 {
 
-/** A word as written, and as compared. */
+/** A word as written, and as compared. Words are in the same segment when no word left out comes
+ *  between them, so a run of them is also a run of words in the description. */
 struct Word
 {
     std::string text;
     std::string key;
+    std::size_t segment;
 };
 
+bool
+all_digits (std::string_view text)
+{
+    return !text.empty () && std::all_of (text.begin (), text.end (), [](unsigned char c) { return g_ascii_isdigit (c); });
+}
+
+std::string_view
+without_end_punctuation (std::string_view text)
+{
+    auto is_word = [](unsigned char c) { return g_ascii_isalnum (c) || c >= 0x80; };
+    while (!text.empty () && !is_word (text.front ()))
+        text.remove_prefix (1);
+    while (!text.empty () && !is_word (text.back ()))
+        text.remove_suffix (1);
+    return text;
+}
+
+/** Part of an account number as banks show it: masked, like ****1234, x1234 or ...1234. */
+bool
+masked_number (std::string_view text)
+{
+    while (!text.empty () && !g_ascii_isalnum (text.back ()) && static_cast<unsigned char> (text.back ()) < 0x80)
+        text.remove_suffix (1);
+    auto digits = text.find_first_not_of ("*xX.");
+    if (digits == 0 || digits == std::string_view::npos)
+        return false;
+    auto number = text.substr (digits);
+    return all_digits (number) && number.size () >= 3 && number.size () <= 6;
+}
+
+/** The words of a description that a rule may use. Words with digits are mostly store numbers,
+ *  dates, amounts and references, which change from one transaction to the next, so they are left
+ *  out, except masked account numbers and, if keep_numbers, plain numbers. */
 std::vector<Word>
-plain_words (const std::string& description)
+plain_words (const std::string& description, bool keep_numbers)
 {
     std::vector<Word> result;
+    std::size_t segment = 0;
     std::size_t start = 0;
     while (start < description.size ())
     {
@@ -62,15 +98,20 @@ plain_words (const std::string& description)
             last = description.size ();
         auto text = description.substr (first, last - first);
         start = last;
-        if (std::any_of (text.begin (), text.end (), [](unsigned char c) { return g_ascii_isdigit (c); }))
+        if (std::any_of (text.begin (), text.end (), [](unsigned char c) { return g_ascii_isdigit (c); })
+            && !masked_number (text) && !(keep_numbers && all_digits (without_end_punctuation (text))))
+        {
+            ++segment;
             continue;
+        }
         auto key = joined (text);
         if (!key.empty ())
-            result.push_back ({std::move (text), std::move (key)});
+            result.push_back ({std::move (text), std::move (key), segment});
     }
     return result;
 }
 
+/** Whether words has the run of length words of run that starts at from, all in one segment. */
 bool
 contains_run (const std::vector<Word>& words, const std::vector<Word>& run, std::size_t from, std::size_t length)
 {
@@ -79,7 +120,8 @@ contains_run (const std::vector<Word>& words, const std::vector<Word>& run, std:
     for (std::size_t start = 0; start + length <= words.size (); ++start)
     {
         std::size_t i = 0;
-        while (i < length && words[start + i].key == run[from + i].key)
+        while (i < length && words[start + i].key == run[from + i].key
+               && words[start + i].segment == words[start].segment)
             ++i;
         if (i == length)
             return true;
@@ -91,7 +133,8 @@ std::string
 trim_punctuation (std::string text)
 {
     auto is_word = [](unsigned char c) { return g_ascii_isalnum (c) || c >= 0x80; };
-    auto first = std::find_if (text.begin (), text.end (), is_word);
+    // A masked account number keeps its mask: ****1234, ...1234.
+    auto first = std::find_if (text.begin (), text.end (), [&](unsigned char c) { return is_word (c) || c == '*' || c == '.'; });
     auto last = std::find_if (text.rbegin (), text.rend (), is_word).base ();
     return first < last ? std::string {first, last} : std::string {};
 }
@@ -212,24 +255,35 @@ rule_text_for (const std::vector<std::string>& descriptions)
 {
     if (descriptions.empty ())
         return {};
-    auto first = plain_words (descriptions.front ());
+    // With several descriptions, a number they all have is part of the name, not a reference.
+    auto several = descriptions.size () > 1;
+    auto first = plain_words (descriptions.front (), several);
     std::vector<std::vector<Word>> others;
     for (std::size_t i = 1; i < descriptions.size (); ++i)
-        others.push_back (plain_words (descriptions[i]));
+        others.push_back (plain_words (descriptions[i], several));
 
-    // The longest run of the first description's words that every other one has; the earliest of
-    // equally long runs.
-    for (auto length = first.size (); length > 0; --length)
-        for (std::size_t from = 0; from + length <= first.size (); ++from)
-            if (std::all_of (others.begin (), others.end (),
-                             [&](const auto& words) { return contains_run (words, first, from, length); }))
-            {
-                std::string text;
-                for (std::size_t i = from; i < from + length; ++i)
-                    text += (text.empty () ? "" : " ") + first[i].text;
-                return trim_punctuation (text);
-            }
-    return {};
+    // The longest run of the first description's words that every other one has, measured by its
+    // letters and digits; the earliest of equally long runs.
+    std::size_t best_from = 0, best_length = 0, best_size = 0;
+    for (std::size_t from = 0; from < first.size (); ++from)
+    {
+        std::size_t size = 0;
+        for (auto length = 1u; from + length <= first.size (); ++length)
+        {
+            auto& last = first[from + length - 1];
+            if (last.segment != first[from].segment)
+                break;
+            size += last.key.size ();
+            if (size > best_size
+                && std::all_of (others.begin (), others.end (),
+                                [&](const auto& words) { return contains_run (words, first, from, length); }))
+                best_from = from, best_length = length, best_size = size;
+        }
+    }
+    std::string text;
+    for (auto i = best_from; i < best_from + best_length; ++i)
+        text += (text.empty () ? "" : " ") + first[i].text;
+    return trim_punctuation (text);
 }
 
 RuleChange

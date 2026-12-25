@@ -231,9 +231,39 @@ TEST (CategorizeSettings, the_fingerprint_follows_the_content)
 
 TEST (CategorizeRules, the_text_offered_leaves_out_numbers)
 {
-    EXPECT_EQ (rule_text_for ({"POS DEBIT 1234 CORNER MARKET 12/03 ANYTOWN"}), "POS DEBIT CORNER MARKET ANYTOWN");
+    // A word left out ends a run: the longest run of words without digits is offered.
+    EXPECT_EQ (rule_text_for ({"POS DEBIT 1234 CORNER MARKET 12/03 ANYTOWN"}), "CORNER MARKET");
     EXPECT_EQ (rule_text_for ({"1234 5678"}), "");
+    EXPECT_EQ (rule_text_for ({"ATM WITHDRAWAL MAPLE PLAZA BANK #2"}), "ATM WITHDRAWAL MAPLE PLAZA BANK");
     EXPECT_EQ (rule_text_for ({}), "");
+}
+
+TEST (CategorizeRules, the_text_offered_matches_its_rows)
+{
+    for (auto& description : {"POS DEBIT 1234 CORNER MARKET 12/03 ANYTOWN", "ONLINE TO ****1234 - MAPLE BANK ONLI",
+                              "ATM W/D 4411 Maple Plaza Bank 12/01", "TRANSFER x5678 MAPLE BANK"})
+    {
+        auto text = rule_text_for ({description});
+        EXPECT_TRUE (has_words (tokens (description), joined (text))) << description << " / " << text;
+    }
+}
+
+TEST (CategorizeRules, account_numbers_are_kept)
+{
+    // Masked account numbers, as banks show them, are kept even from one row.
+    // Punctuation on its own isn't kept.
+    EXPECT_EQ (rule_text_for ({"ONLINE TO ****1234 - MAPLE BANK ONLI"}), "ONLINE TO ****1234 MAPLE BANK ONLI");
+    EXPECT_EQ (rule_text_for ({"TRANSFER x5678 MAPLE BANK"}), "TRANSFER x5678 MAPLE BANK");
+    EXPECT_EQ (rule_text_for ({"ONLINE TO ****1234 - MAPLE BANK ONLI", "MOBILE FROM ****1234 - MAPLE BANK ON"}),
+               "****1234 MAPLE BANK");
+    // Different accounts share only the bank's name.
+    EXPECT_EQ (rule_text_for ({"ONLINE TO ****1234 - MAPLE BANK ONLI", "ONLINE TO ****5678 - MAPLE BANK ONLI"}),
+               "MAPLE BANK ONLI");
+    // A plain number that every row has is kept; from one row it could be a store number.
+    EXPECT_EQ (rule_text_for ({"DEPOSIT 4411 MAPLE BANK", "DEPOSIT 4411 MAPLE BANK BRANCH"}), "DEPOSIT 4411 MAPLE BANK");
+    EXPECT_EQ (rule_text_for ({"DEPOSIT 4411 MAPLE BANK"}), "MAPLE BANK");
+    // Dates and amounts are not account numbers, even when every row has them.
+    EXPECT_EQ (rule_text_for ({"CORNER MARKET 12/03", "CORNER MARKET 12/03"}), "CORNER MARKET");
 }
 
 TEST (CategorizeRules, several_rows_offer_the_words_they_share)
@@ -318,6 +348,23 @@ TEST (CategorizeRules, the_new_rule_is_used)
     ASSERT_TRUE (answer);
     EXPECT_EQ (answer->account, "Expenses:Shopping");
     EXPECT_EQ (answer->certainty, 1.0);
+}
+
+TEST (CategorizeRules, numbers_in_a_rule_tell_accounts_apart)
+{
+    auto json = add_business ("{}", "****1234 - Maple Bank", "Assets:Checking", accounts).json;
+    json = add_business (json, "****5678 - Maple Bank", "Liabilities:Credit Card", accounts).json;
+    json = add_business (json, "Maple Bank", "Expenses:Shopping", accounts).json;
+    RememberedEntries remembered;
+    LocalCategorizer categorizer {settings (json), accounts, {}, remembered};
+    // From an account that is in none of these rules; the longest name found wins.
+    EXPECT_EQ (categorizer.suggest_one ({"ONLINE TO ****1234 - MAPLE BANK ONLI", ""})->account, "Assets:Checking");
+    EXPECT_EQ (categorizer.suggest_one ({"MOBILE FROM ****5678 - MAPLE BANK ON", ""})->account,
+               "Liabilities:Credit Card");
+    EXPECT_EQ (categorizer.suggest_one ({"ONLINE TO ****9999 - MAPLE BANK ONLI", ""})->account, "Expenses:Shopping");
+    // The number must be the same whole word: 1234 isn't part of 51234, and it must come just before the name.
+    EXPECT_EQ (categorizer.suggest_one ({"ONLINE TO ****51234 - MAPLE BANK", ""})->account, "Expenses:Shopping");
+    EXPECT_EQ (categorizer.suggest_one ({"1234 ONLINE MAPLE BANK", ""})->account, "Expenses:Shopping");
 }
 
 // Keeping the file and the book's copy in step

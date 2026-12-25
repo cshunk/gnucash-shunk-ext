@@ -31,9 +31,11 @@ namespace gnc::categorize
 {
 
 /** The text to offer for a business-name rule made from these descriptions: the longest run of
- *  whole words that all of them share, as written in the first, leaving out words with digits (store
- *  numbers, dates, card numbers). With one description, all its words without digits. Empty if
- *  there is nothing to offer. */
+ *  whole words that all of them share, as written in the first, measured by letters and digits.
+ *  Words with digits (store numbers, dates, references) are left out and end a run, so the text
+ *  always matches the descriptions it came from. Kept are masked account numbers, such as
+ *  ****1234 or x1234, and, with several descriptions, plain numbers. Empty if there is nothing to
+ *  offer. */
 std::string rule_text_for (const std::vector<std::string>& descriptions);
 
 /** What adding a business-name rule did. */

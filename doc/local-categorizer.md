@@ -23,9 +23,18 @@ is added to your books until you click OK, and you can change any category first
 
 To say that a business always belongs in one account, select one or more of its transactions,
 right-click, and choose **Make a categorizer rule…**. The dialog offers the words the selected
-transactions share, leaving out numbers such as store and card numbers. Shorten them to the part that
-names the business (for example "Maple Plaza"), choose the account, and click **Make Rule**. The
-dialog shows how many transactions in the window the words apply to, as you type.
+transactions share, leaving out numbers such as store numbers, dates and references, which change from
+one transaction to the next. Shorten them to the part that names the business (for example "Maple
+Plaza"), choose the account, and click **Make Rule**. The dialog shows how many transactions in the
+window the words apply to, as you type.
+
+Numbers in a rule count. Masked account numbers, such as `****1234` or `x1234`, are offered, and so
+is any plain number that all the selected transactions have. You can also type a number back in. So
+transfers to your own accounts, which banks often describe alike except for an account's last four
+digits, can each have their own rule: `****1234 Maple Bank` and `****5678 Maple Bank`. A number must
+be the same whole word as in the bank's text (`x1234` if the bank writes `x1234`), and the rule's words
+must come one after another there, punctuation aside. When several rules apply, the longest wins, so
+these can sit alongside a plain `Maple Bank` rule.
 
 The rule is added to the business names in your settings file (or to the book's copy, if Preferences
 names no file), and the book's copy follows. Every transaction in the window that the rule applies
