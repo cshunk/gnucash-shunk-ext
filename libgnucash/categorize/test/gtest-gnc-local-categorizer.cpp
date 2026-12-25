@@ -116,6 +116,19 @@ TEST (CategorizeText, words_leave_out_numbers_and_codes)
     EXPECT_EQ (words ("12/24 0042"), "");
 }
 
+TEST (CategorizeText, whole_words_are_found)
+{
+    auto words = tokens ("SHELL OIL #12 ANYTOWN");
+    EXPECT_TRUE (has_words (words, joined ("Shell Oil")));
+    EXPECT_TRUE (has_words (tokens ("SHELLOIL 12"), joined ("Shell Oil")));
+    EXPECT_TRUE (has_words (words, joined ("oil 12")));
+    EXPECT_FALSE (has_words (tokens ("SHELLOILCAFE"), joined ("Shell Oil")));
+    EXPECT_FALSE (has_words (tokens ("SYF PAYMNT ONEPAY"), joined ("EPAY")));
+    EXPECT_FALSE (has_words (tokens ("NU-LOOK 1HR CLEANERS"), joined ("Clean")));
+    EXPECT_TRUE (has_words (tokens ("7-ELEVEN 1234"), joined ("7-Eleven")));
+    EXPECT_FALSE (has_words (words, ""));
+}
+
 TEST (CategorizeText, patterns_use_wildcards_anywhere)
 {
     EXPECT_TRUE (found ("*AMZN*MKTP*", "AMZN Mktp US*1A2B3C"));
@@ -155,11 +168,11 @@ TEST (CategorizeSettings, reads_every_part)
     ASSERT_EQ (s.keywords.size (), 2u);
     EXPECT_EQ (s.keywords[0].text, "Walmart");
     EXPECT_EQ (s.keywords[1].text, "Groceries");
-    EXPECT_EQ (s.keywords[1].stripped, "groceries");
+    EXPECT_EQ (s.keywords[1].joined, "groceries");
     EXPECT_EQ (s.keywords[1].account, "Expenses:Weekly Expenses");
     ASSERT_EQ (s.businesses.size (), 3u);
     EXPECT_EQ (s.businesses[0].account, "Expenses:Auto:Fuel"); // its own name is unique
-    EXPECT_EQ (s.businesses[0].stripped, "shelloil");
+    EXPECT_EQ (s.businesses[0].joined, "shelloil");
     EXPECT_EQ (s.businesses[2].text, "Joe's Diner");
     ASSERT_EQ (s.patterns.size (), 2u);
     EXPECT_EQ (s.patterns[1].text, "util.co"); // a dot in a key isn't a path
@@ -290,8 +303,32 @@ TEST (LocalCategorizer, business_names_are_certain)
     EXPECT_EQ (answer->account, "Expenses:Auto:Fuel");
     EXPECT_DOUBLE_EQ (answer->certainty, 1.0);
     EXPECT_NE (answer->reason.find ("Shell Oil"), std::string::npos);
-    // Both names are in it, and they disagree.
-    EXPECT_FALSE (local.suggest_one ({"SHELL OIL CAFE", ""}));
+    // The longer name wins.
+    EXPECT_EQ (local.suggest_one ({"SHELL OIL CAFE", ""})->account, "Expenses:Dining");
+}
+
+TEST (LocalCategorizer, business_names_of_the_same_length_that_disagree_give_no_answer)
+{
+    RememberedEntries remembered;
+    LocalCategorizer local {settings (R"({"businesses": {"Fuel": "AAAA", "Expenses:Dining": "BBBB"}})"),
+                            accounts, {}, remembered};
+    EXPECT_FALSE (local.suggest_one ({"AAAA BBBB", ""}));
+}
+
+TEST (LocalCategorizer, rules_for_the_account_imported_into_are_ignored)
+{
+    // A card payment, listed under both accounts: from each side it means the other.
+    auto s = settings (R"({"businesses": {"Assets:Checking": "EPAY CARD CO", "Liabilities:Credit Card": "EPAY CARD CO"}})");
+    RememberedEntries r1, r2, r3;
+    LocalOptions into_checking, into_card;
+    into_checking.importing_into = "Assets:Checking";
+    into_card.importing_into = "Liabilities:Credit Card";
+    EXPECT_EQ (LocalCategorizer (s, accounts, {}, r1, into_checking).suggest_one ({"EPAY CARD CO", ""})->account,
+               "Liabilities:Credit Card");
+    EXPECT_EQ (LocalCategorizer (s, accounts, {}, r2, into_card).suggest_one ({"EPAY CARD CO", ""})->account,
+               "Assets:Checking");
+    // Not knowing the account, the two disagree.
+    EXPECT_FALSE (LocalCategorizer (s, accounts, {}, r3).suggest_one ({"EPAY CARD CO", ""}));
 }
 
 TEST (LocalCategorizer, patterns_are_certain)

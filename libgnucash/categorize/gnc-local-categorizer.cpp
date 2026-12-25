@@ -177,6 +177,14 @@ LocalCategorizer::LocalCategorizer (Settings settings, const AccountNames& accou
     : m_settings {std::move (settings)}, m_accounts {accounts}, m_remembered {remembered},
       m_options {options}
 {
+    if (!m_options.importing_into.empty ())
+    {
+        auto own = [this] (auto& rule) { return rule.account == m_options.importing_into; };
+        std::erase_if (m_settings.businesses, own);
+        std::erase_if (m_settings.patterns, own);
+        std::erase_if (m_settings.keywords, own);
+    }
+
     for (auto& past : history)
         count (prepare (past.entry), past.account);
 
@@ -213,7 +221,9 @@ LocalCategorizer::prepare (const Entry& entry)
 {
     auto text = entry_text (entry);
     auto stripped = strip (text);
-    return {std::move (text), std::move (stripped), strip (entry.description), words (entry.description)};
+    auto entry_tokens = tokens (text);
+    return {std::move (text), std::move (stripped), strip (entry.description), words (entry.description),
+            std::move (entry_tokens)};
 }
 
 void
@@ -242,13 +252,13 @@ LocalCategorizer::run (const std::string& method, const Prepared& p) const
     if (method == "same-words")
         return same_words (p.words);
     if (method == "business")
-        return business (p.stripped);
+        return business (p.tokens);
     if (method == "pattern")
         return pattern (p.stripped);
     if (method == "long-token")
         return long_token (p.text);
     if (method == "keyword")
-        return keyword (p.stripped);
+        return keyword (p.tokens);
     return std::nullopt;
 }
 
@@ -344,11 +354,23 @@ LocalCategorizer::same_words (const std::string& words) const
 }
 
 std::optional<Suggestion>
-LocalCategorizer::business (const std::string& stripped) const
+LocalCategorizer::business (const std::vector<std::string>& tokens) const
 {
-    auto rule = agreed (m_settings.businesses, [&] (const Rule& rule) {
-        return stripped.find (rule.stripped) != std::string::npos;
-    });
+    // The longest name found wins: "Corner Market Fuel" over "Corner Market". Names of the same
+    // length that disagree give no answer.
+    const Rule* rule = nullptr;
+    bool tied = false;
+    for (auto& candidate : m_settings.businesses)
+    {
+        if (!has_words (tokens, candidate.joined))
+            continue;
+        if (!rule || candidate.joined.size () > rule->joined.size ())
+            rule = &candidate, tied = false;
+        else if (candidate.joined.size () == rule->joined.size () && candidate.account != rule->account)
+            tied = true;
+    }
+    if (tied)
+        return std::nullopt;
     if (!rule)
         return std::nullopt;
     return Suggestion {rule->account, 1.0, message (_("Contains the business name “%s”"), rule->text.c_str ()),
@@ -401,10 +423,10 @@ LocalCategorizer::long_token (const std::string& text) const
 }
 
 std::optional<Suggestion>
-LocalCategorizer::keyword (const std::string& stripped) const
+LocalCategorizer::keyword (const std::vector<std::string>& tokens) const
 {
     auto rule = agreed (m_settings.keywords, [&] (const Rule& rule) {
-        return stripped.find (rule.stripped) != std::string::npos;
+        return has_words (tokens, rule.joined);
     });
     if (!rule)
         return std::nullopt;

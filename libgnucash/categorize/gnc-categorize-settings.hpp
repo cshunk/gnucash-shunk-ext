@@ -58,8 +58,8 @@ struct Rule
 {
     /** As written in the file, for the reason shown to the user. */
     std::string text;
-    /** Stripped, for comparing. */
-    std::string stripped;
+    /** Its words joined, for comparing with whole words of an entry (has_words). */
+    std::string joined;
     /** The full account name. */
     std::string account;
 };

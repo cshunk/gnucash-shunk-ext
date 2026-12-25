@@ -71,6 +71,7 @@ namespace Gnucash {
         boost::optional <std::string> m_categorizer_settings;
         boost::optional <std::string> m_categorizer_methods;
         int m_months = 3;
+        bool m_categorizer_details = false;
     };
 
 }
@@ -139,6 +140,8 @@ may be specified to describe some saved options.\n"
      _("The local categorizer's settings file, for the check command\n"))
     ("categorizer-methods", bpo::value (&m_categorizer_methods),
      _("The local categorizer's methods for the check command to try, in order, separated by commas\n"))
+    ("categorizer-details", bpo::bool_switch (&m_categorizer_details),
+     _("For the check command, also list each transaction that was missed or got a wrong answer, with its text\n"))
     ("months", bpo::value (&m_months)->default_value (3),
      _("How many months of recent transactions the check command tests\n"));
     m_opt_desc_display->add (categorize_options);
@@ -262,7 +265,7 @@ Gnucash::GnucashCli::start ([[maybe_unused]] int argc, [[maybe_unused]] char **a
                 if (!method.empty ())
                     methods.push_back (method);
         }
-        return Gnucash::check_categorizer (*m_file_to_load, m_months, settings, methods);
+        return Gnucash::check_categorizer (*m_file_to_load, m_months, settings, methods, m_categorizer_details);
     }
 
     std::cerr << _("Missing command or option") << "\n\n"

@@ -32,10 +32,12 @@ namespace Gnucash
 /** Measures the local categorizer on a book: hides the categories of the last months' transactions,
  *  suggests each from older ones only, and prints how many were right, wrong or blank. The book is
  *  opened read-only, and no remembered entries are written. Only counts are printed, no bank text.
- *  methods, if not empty, are the local categorizer's methods to try, in order.
+ *  methods, if not empty, are the local categorizer's methods to try, in order. With details, each
+ *  transaction that was missed or got a wrong answer is also listed, with its text: for the user's
+ *  own console only.
  */
 int check_categorizer (const std::string& file, int months, const std::optional<std::string>& settings_file,
-                       const std::vector<std::string>& methods = {});
+                       const std::vector<std::string>& methods = {}, bool details = false);
 
 } // namespace Gnucash
 

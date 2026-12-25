@@ -89,6 +89,10 @@ private:
 /** Numbers that may be tuned once measured. The defaults are the owner's (2026-12-24). */
 struct LocalOptions
 {
+    /** The full name of the account being imported into, if known. Rules in the settings file for
+     *  that account are ignored, since a transaction's category is never its own account. So a
+     *  transfer's text can be listed under both its accounts, and from each side it means the other. */
+    std::string importing_into;
     /** The methods to try, in order: "remembered", "same-text", "same-words", "business", "pattern",
      *  "long-token" and "keyword". "same-description" is also known, but not used: measured on a real
      *  book, it added about as many wrong answers as right ones (2026-12-24). */
@@ -111,7 +115,8 @@ struct LocalOptions
  *
  *  Its methods are tried fastest first, and it stops at the first answer that reaches the threshold:
  *  remembered entries, the same entry, business names, patterns, long tokens, and keywords. A method
- *  that finds more than one account gives no answer. Below the threshold, the most certain answer is
+ *  that finds more than one account gives no answer, except that the longest matching business name
+ *  wins over shorter ones. Below the threshold, the most certain answer is
  *  still returned, so that it can be given to Claude as a hint.
  */
 class LocalCategorizer : public Categorizer
@@ -143,6 +148,7 @@ private:
     struct Prepared
     {
         std::string text, stripped, description, words;
+        std::vector<std::string> tokens;
     };
 
     /** Account full name → how many past transactions had it. */
@@ -165,10 +171,10 @@ private:
     std::optional<Suggestion> same_entry (const std::string& stripped) const;
     std::optional<Suggestion> same_description (const std::string& description) const;
     std::optional<Suggestion> same_words (const std::string& words) const;
-    std::optional<Suggestion> business (const std::string& stripped) const;
+    std::optional<Suggestion> business (const std::vector<std::string>& tokens) const;
     std::optional<Suggestion> pattern (const std::string& stripped) const;
     std::optional<Suggestion> long_token (const std::string& text) const;
-    std::optional<Suggestion> keyword (const std::string& stripped) const;
+    std::optional<Suggestion> keyword (const std::vector<std::string>& tokens) const;
 };
 
 } // namespace gnc::categorize

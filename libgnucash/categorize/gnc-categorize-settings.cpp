@@ -185,9 +185,9 @@ private:
             for (auto& part : parts)
             {
                 auto text = trimmed (part);
-                auto stripped = strip (text);
-                if (!stripped.empty ())
-                    rules.push_back ({text, stripped, *full});
+                auto words = joined (text);
+                if (!words.empty ())
+                    rules.push_back ({text, words, *full});
             }
         }
     }

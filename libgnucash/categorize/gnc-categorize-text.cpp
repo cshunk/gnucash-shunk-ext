@@ -108,6 +108,36 @@ words (std::string_view text)
     return result;
 }
 
+std::string
+joined (std::string_view text)
+{
+    std::string result;
+    for (auto& token : tokens (text))
+        result += token;
+    return result;
+}
+
+bool
+has_words (const std::vector<std::string>& tokens, const std::string& joined_words)
+{
+    if (joined_words.empty ())
+        return false;
+    for (std::size_t first = 0; first < tokens.size (); ++first)
+    {
+        std::size_t matched = 0;
+        for (auto i = first; i < tokens.size (); ++i)
+        {
+            auto& token = tokens[i];
+            if (joined_words.compare (matched, token.size (), token) != 0)
+                break;
+            matched += token.size ();
+            if (matched == joined_words.size ())
+                return true;
+        }
+    }
+    return false;
+}
+
 std::size_t
 length (std::string_view text)
 {

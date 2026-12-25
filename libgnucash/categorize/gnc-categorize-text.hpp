@@ -45,6 +45,14 @@ std::vector<std::string> tokens (std::string_view text);
  *  "walmart store anytown". */
 std::string words (std::string_view text);
 
+/** The text's words joined without spaces, as a whole-word rule compares them: "Shell Oil" and
+ *  "SHELL-OIL" both give "shelloil". */
+std::string joined (std::string_view text);
+
+/** Whether some run of whole consecutive words in tokens, joined, is exactly joined_words: so
+ *  "shelloil" is found in the words of "SHELL OIL #12" and of "SHELLOIL 12", but not in "SHELLOILCAFE". */
+bool has_words (const std::vector<std::string>& tokens, const std::string& joined_words);
+
 /** The number of characters (not bytes) in UTF-8 text. */
 std::size_t length (std::string_view text);
 

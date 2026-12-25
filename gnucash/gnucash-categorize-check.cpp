@@ -35,6 +35,7 @@
 #include <glib/gi18n.h>
 #include <gnc-prefs-utils.h>
 #include <gnc-session.h>
+#include <gnc-ui-util.h>
 #include <qof.h>
 
 #include "gnc-categorize-book.hpp"
@@ -152,7 +153,7 @@ full_name (const Account* account)
 
 int
 Gnucash::check_categorizer (const std::string& file, int months, const std::optional<std::string>& settings_file,
-                            const std::vector<std::string>& methods)
+                            const std::vector<std::string>& methods, bool details)
 {
     cat::LocalOptions options;
     for (auto& method : methods)
@@ -167,6 +168,9 @@ Gnucash::check_categorizer (const std::string& file, int months, const std::opti
         options.methods = methods;
 
     gnc_prefs_init ();
+    // Account names with the separator from the preferences, as the user sees them and writes them in
+    // the settings file. Without this, gnucash-cli uses the engine's default, ".".
+    gnc_ui_util_init ();
     qof_event_suspend ();
 
     auto session = gnc_get_current_session ();
@@ -220,8 +224,11 @@ Gnucash::check_categorizer (const std::string& file, int months, const std::opti
         if (!slot.categorizer)
         {
             auto start = Clock::now ();
+            auto account_options = options;
+            account_options.importing_into = full_name (account);
             slot.categorizer = std::make_unique<cat::LocalCategorizer> (
-                settings, accounts, cat::past_transactions (book, account, cutoff), slot.remembered, options);
+                settings, accounts, cat::past_transactions (book, account, cutoff), slot.remembered,
+                account_options);
             index_time += Clock::now () - start;
         }
 
@@ -245,6 +252,17 @@ Gnucash::check_categorizer (const std::string& file, int months, const std::opti
         }
         if (answer && answer->certainty >= settings.threshold)
             ++(answer->account == truth ? by_method[answer->method].first : by_method[answer->method].second);
+        if (details && !(answer && answer->certainty >= settings.threshold && answer->account == truth))
+        {
+            std::cout << date_text (c.date) << "  " << full_name (account) << "  \"" << entry.description;
+            if (!entry.memo.empty ())
+                std::cout << " | " << entry.memo;
+            std::cout << "\"  " << _("is") << " " << truth;
+            if (answer)
+                std::cout << "; " << _("suggested") << " " << answer->account << " (" << answer->method << " "
+                          << answer->certainty << ")";
+            std::cout << "\n";
+        }
     }
 
     using std::chrono::duration_cast;
