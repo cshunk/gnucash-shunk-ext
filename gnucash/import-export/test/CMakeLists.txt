@@ -1,3 +1,4 @@
+# Modified 2026-12-25 for gnucash-shunk-ext: the test of the local categorizer in the import window.
 
 
 set(GENERIC_IMPORT_TEST_INCLUDE_DIRS
@@ -35,6 +36,10 @@ set(IMPORT_ACCOUNT_MATCHER_TEST_INCLUDE_DIRS
 set(IMPORT_ACCOUNT_MATCHER_TEST_LIBS gnc-generic-import gnc-engine test-core gtest)
 gnc_add_test(test-import-account-matcher gtest-import-account-matcher.cpp
   IMPORT_ACCOUNT_MATCHER_TEST_INCLUDE_DIRS IMPORT_ACCOUNT_MATCHER_TEST_LIBS)
+
+set(IMPORT_CATEGORIZE_TEST_LIBS gnc-generic-import gnc-categorize-book gnc-engine gtest)
+gnc_add_test(test-import-categorize gtest-import-categorize.cpp
+  IMPORT_ACCOUNT_MATCHER_TEST_INCLUDE_DIRS IMPORT_CATEGORIZE_TEST_LIBS)
 
 set(gtest_import_backend_INCLUDE_DIRS
   ${CMAKE_BINARY_DIR}/common # for config.h
@@ -95,4 +100,5 @@ set_dist_list(test_generic_import_DIST
     gtest-import-parse.cpp
     test-import-pending-matches.cpp
     gtest-import-account-matcher.cpp
-    gtest-import-backend.cpp)
+    gtest-import-backend.cpp
+    gtest-import-categorize.cpp)

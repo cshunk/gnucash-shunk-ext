@@ -5,6 +5,8 @@
  * Copyright (C) 2002 Christian Stimming                            *
  * Copyright (c) 2006 David Hampton <hampton@employees.org>         *
  * Copyright (C) 2012 Robert Fewell                                 *
+ * Modified 2026-12-25 for gnucash-shunk-ext: categories suggested  *
+ * by the local categorizer, with how sure each one is.             *
  *                                                                  *
  * This program is free software; you can redistribute it and/or    *
  * modify it under the terms of the GNU General Public License as   *
@@ -53,6 +55,7 @@
 #include "gnc-gtk-utils.h"
 #include "import-settings.h"
 #include "import-backend.h"
+#include "import-categorize.hpp"
 #include "import-account-matcher.h"
 #include "import-pending-matches.h"
 #include "gnc-component-manager.h"
@@ -98,6 +101,9 @@ struct _main_matcher_info
 
     GList *new_strings;
     StrStrMap colormap;
+
+    /* Suggests categories; null if the local categorizer is off. */
+    ImportCategorizer *categorizer;
 };
 
 enum downloaded_cols
@@ -247,6 +253,7 @@ gnc_gen_trans_list_delete (GNCImportMainMatcher *info)
     info->colormap.~StrStrMap();
 
     g_list_free_full (info->new_strings, (GDestroyNotify)g_free);
+    delete info->categorizer;
 
     g_free (info);
 
@@ -512,6 +519,8 @@ gnc_gen_trans_list_show_all (GNCImportMainMatcher *info)
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON (info->append_text),
                                  xaccAccountGetAppendText(account));
 
+    if (!info->categorizer)
+        info->categorizer = ImportCategorizer::create (gnc_get_current_book ()).release ();
     gnc_gen_trans_list_create_matches (info);
     load_hash_tables (info);
     resolve_conflicts (info);
@@ -580,6 +589,9 @@ on_matcher_ok_clicked (GtkButton *button, GNCImportMainMatcher *info)
         Account *dest_acc = gnc_import_TransInfo_get_destacc (trans_info);
         acc_begin_edit (&accounts_modified, dest_acc);
 
+        if (info->categorizer)
+            info->categorizer->accepted (trans_info);
+
         if (gnc_import_process_trans_item (NULL, trans_info))
         {
             if (info->transaction_processed_cb)
@@ -591,6 +603,8 @@ on_matcher_ok_clicked (GtkButton *button, GNCImportMainMatcher *info)
     }
     while (gtk_tree_model_iter_next (model, &iter));
 
+    if (info->categorizer)
+        info->categorizer->save ();
     gnc_gen_trans_list_delete (info);
 
     DEBUG ("End");
@@ -2042,6 +2056,20 @@ refresh_model_row (GNCImportMainMatcher *gui,
                             g_strdup_printf (_("New, transfer %s to (manual) \"%s\""),
                                             imbalance, acct_full_name);
                     }
+                    else if (double certainty;
+                             gnc_import_TransInfo_get_destacc_suggested (info, &certainty, nullptr))
+                    {
+                        // Doubtful suggestions stand out, so that they are checked.
+                        double threshold = gui->categorizer ? gui->categorizer->threshold () : 0.9;
+                        if (certainty < threshold)
+                            color = get_required_color (gui->colormap, int_prob_required_class);
+                        text =
+                            /* Translators: %1$s is the amount to be transferred, %2$d how sure
+                            the suggestion is, in percent, and %3$s the destination account. */
+                            g_strdup_printf (_("New, transfer %s to (suggested, %d%% sure) \"%s\""),
+                                            imbalance, static_cast<int> (certainty * 100 + 0.5),
+                                            acct_full_name);
+                    }
                     else
                     {
                         text =
@@ -2425,6 +2453,9 @@ perform_matching (GNCImportMainMatcher *gui, GHashTable *account_hash)
         // Sort the matches, select the best match, and set the action.
         gnc_import_TransInfo_init_matches (txn_info, gui->user_settings);
 
+        if (gui->categorizer)
+            gui->categorizer->suggest (txn_info);
+
         GNCImportMatchInfo *selected_match = gnc_import_TransInfo_get_selected_match (txn_info);
         bool match_selected_manually =
             gnc_import_TransInfo_get_match_selected_manually (txn_info);
@@ -2510,6 +2541,17 @@ query_tooltip_tree_view_cb (GtkWidget *widget, gint x, gint y,
                                 DOWNLOADED_COL_MEMO_ORIGINAL, &tooltip_text,
                                 -1);
             break;
+        case DOWNLOADED_COL_ACTION_INFO:
+        {
+            // Why a category was suggested.
+            GNCImportTransInfo *trans_info = nullptr;
+            const char *reason = nullptr;
+            gtk_tree_model_get (model, &iter, DOWNLOADED_COL_DATA, &trans_info, -1);
+            if (trans_info && gnc_import_TransInfo_get_action (trans_info) == GNCImport_ADD &&
+                gnc_import_TransInfo_get_destacc_suggested (trans_info, nullptr, &reason) && reason)
+                tooltip_text = g_strdup (reason);
+            break;
+        }
         default:
             break;
         }

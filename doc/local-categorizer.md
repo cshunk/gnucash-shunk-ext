@@ -1,10 +1,23 @@
 # The local categorizer's settings file
 
-*gnucash-shunk-ext, 2026-12-24.* The local categorizer suggests categories for imported transactions
-on your own computer, without asking an online service. It isn't yet connected to the import window,
-so its suggestions don't appear there yet. You can prepare a settings file, choose it in
-**Edit > Preferences > Import** (*Local categorizer settings file*), and measure how well it would do
+*gnucash-shunk-ext, 2026-12-24; updated 2026-12-25.* The local categorizer suggests categories for
+imported transactions on your own computer, without asking an online service. Turn it on in
+**Edit > Preferences > Import** (*Suggest categories with the local categorizer*), and choose your
+settings file there too (*Local categorizer settings file*). You can also measure how well it would do
 with `gnucash-cli` (see the end of this page).
+
+## In the import window
+
+When you import a file, each new transaction that needs a category gets one suggested. The
+*Additional Comments* column says how sure the suggestion is, such as
+`New, transfer $12.34 to (suggested, 95% sure) "Expenses:Groceries"`, and pointing at it shows the
+reason. Suggestions below the threshold are colored, so that they stand out to be checked. Nothing
+is added to your books until you click OK, and you can change any category first.
+
+- A suggestion that reaches the threshold replaces GnuCash's own guess. A lower one is used only if
+  GnuCash has no guess, or agrees with it.
+- A category you choose yourself is never replaced.
+- When you click OK, the categories you accepted are learned, for later imports.
 
 A transaction's *category* is the account on its other side, such as `Expenses:Groceries`.
 

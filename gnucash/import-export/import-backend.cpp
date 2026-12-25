@@ -1,4 +1,7 @@
 /********************************************************************\
+ * Modified 2026-12-25 for gnucash-shunk-ext: suggested categories  *
+ * with a certainty and a reason.                                   *
+ *                                                                  *
  * This program is free software; you can redistribute it and/or    *
  * modify it under the terms of the GNU General Public License as   *
  * published by the Free Software Foundation; either version 2 of   *
@@ -94,6 +97,11 @@ struct _transactioninfo
     /* In case of a single destination account it is stored here. */
     Account *dest_acc;
     gboolean dest_acc_selected_manually;
+
+    /* When dest_acc was suggested by a categorizer: how sure it is (0 to 1), and why. */
+    gboolean dest_acc_suggested;
+    double dest_acc_certainty;
+    char *dest_acc_reason;
 
     /* Reference id to link gnc transaction to external object. E.g. aqbanking job id. */
     guint32 ref_id;
@@ -218,6 +226,8 @@ void gnc_import_TransInfo_set_destacc (GNCImportTransInfo *info,
     g_assert (info);
     info->dest_acc = acc;
     info->dest_acc_selected_manually = selected_manually;
+    info->dest_acc_suggested = false;
+    g_clear_pointer (&info->dest_acc_reason, g_free);
 
     /* Store the mapping to the other account in the MatchMap. */
     if (selected_manually)
@@ -231,6 +241,31 @@ gnc_import_TransInfo_get_destacc_selected_manually (const GNCImportTransInfo *in
 {
     g_assert (info);
     return info->dest_acc_selected_manually;
+}
+
+void
+gnc_import_TransInfo_set_suggested_destacc (GNCImportTransInfo *info, Account *acc,
+                                            double certainty, const char *reason)
+{
+    g_assert (info);
+    gnc_import_TransInfo_set_destacc (info, acc, false);
+    info->dest_acc_suggested = acc != nullptr;
+    info->dest_acc_certainty = certainty;
+    info->dest_acc_reason = g_strdup (reason);
+}
+
+gboolean
+gnc_import_TransInfo_get_destacc_suggested (const GNCImportTransInfo *info, double *certainty,
+                                            const char **reason)
+{
+    g_assert (info);
+    if (!info->dest_acc_suggested)
+        return false;
+    if (certainty)
+        *certainty = info->dest_acc_certainty;
+    if (reason)
+        *reason = info->dest_acc_reason;
+    return true;
 }
 
 guint32
@@ -349,6 +384,7 @@ void gnc_import_TransInfo_delete (GNCImportTransInfo *info)
         g_list_free_full (info->match_tokens, g_free);
         g_free(info->lsplit_action);
         g_free(info->lsplit_memo);
+        g_free(info->dest_acc_reason);
 
         g_free(info);
     }

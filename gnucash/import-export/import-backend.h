@@ -1,4 +1,7 @@
 /********************************************************************\
+ * Modified 2026-12-25 for gnucash-shunk-ext: suggested categories  *
+ * with a certainty and a reason.                                   *
+ *                                                                  *
  * This program is free software; you can redistribute it and/or    *
  * modify it under the terms of the GNU General Public License as   *
  * published by the Free Software Foundation; either version 2 of   *
@@ -233,6 +236,19 @@ gnc_import_TransInfo_set_destacc (GNCImportTransInfo *info,
 /** Returns if the currently selected destination account for auto-matching was selected by the user. */
 gboolean
 gnc_import_TransInfo_get_destacc_selected_manually (const GNCImportTransInfo *info);
+
+/** Sets a destination account suggested by a categorizer, not selected manually, with how sure it
+    is (0 to 1) and a short reason for the user. Setting the destination account any other way
+    clears the suggestion. */
+void
+gnc_import_TransInfo_set_suggested_destacc (GNCImportTransInfo *info, Account *acc,
+                                            double certainty, const char *reason);
+
+/** Whether the destination account was suggested by a categorizer, and if so how sure it is and
+    why. The reason belongs to the TransInfo. */
+gboolean
+gnc_import_TransInfo_get_destacc_suggested (const GNCImportTransInfo *info, double *certainty,
+                                            const char **reason);
 
 
 /** Returns the reference id for this TransInfo. */

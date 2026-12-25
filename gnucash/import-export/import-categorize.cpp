@@ -1,0 +1,173 @@
+/********************************************************************\
+ * import-categorize.cpp -- Suggesting categories for imported      *
+ *                          transactions with the local categorizer.*
+ *                                                                  *
+ * Copyright (C) 2026 the gnucash-shunk-ext authors                 *
+ *                                                                  *
+ * This program is free software; you can redistribute it and/or    *
+ * modify it under the terms of the GNU General Public License as   *
+ * published by the Free Software Foundation; either version 2 of   *
+ * the License, or (at your option) any later version.              *
+ *                                                                  *
+ * This program is distributed in the hope that it will be useful,  *
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of   *
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the    *
+ * GNU General Public License for more details.                     *
+ *                                                                  *
+ * You should have received a copy of the GNU General Public License*
+ * along with this program; if not, see                             *
+ * <https://www.gnu.org/licenses/>                                  *
+\********************************************************************/
+
+#include <config.h>
+
+#include "import-categorize.hpp"
+
+#include <exception>
+#include <string>
+
+#include <glib.h>
+
+#include "gnc-categorize-book.hpp"
+#include "gnc-categorize-prefs.h"
+#include "gnc-prefs.h"
+
+namespace cat = gnc::categorize;
+
+static QofLogModule log_module = GNC_MOD_IMPORT;
+
+#define GNC_PREF_USE_LOCAL_CATEGORIZER "use-local-categorizer"
+
+namespace
+{
+
+std::string
+full_name (const Account* account)
+{
+    auto name = gnc_account_get_full_name (account);
+    std::string result {name ? name : ""};
+    g_free (name);
+    return result;
+}
+
+std::filesystem::path
+settings_file ()
+{
+    auto text = gnc_prefs_get_string (GNC_PREFS_GROUP_CATEGORIZE, GNC_PREF_CATEGORIZER_SETTINGS);
+    std::string utf8 {text ? text : ""};
+    g_free (text);
+    return std::filesystem::path {std::u8string {utf8.begin (), utf8.end ()}};
+}
+
+} // namespace
+
+std::unique_ptr<ImportCategorizer>
+ImportCategorizer::create (QofBook* book)
+{
+    if (!book || !gnc_prefs_get_bool (GNC_PREFS_GROUP_CATEGORIZE, GNC_PREF_USE_LOCAL_CATEGORIZER))
+        return nullptr;
+    try
+    {
+        cat::AccountNames accounts {cat::account_names (book), cat::account_separator ()};
+        // The settings file and the book's copy were brought into step when the book was opened;
+        // this catches a file changed since.
+        auto synced = cat::sync_settings (book, settings_file ());
+        if (!synced.message.empty ())
+            PINFO ("%s", synced.message.c_str ());
+        cat::Settings settings;
+        if (synced.settings)
+        {
+            auto loaded = cat::read_settings (*synced.settings, accounts);
+            for (auto& problem : loaded.problems)
+                PWARN ("Categorizer settings: %s", problem.c_str ());
+            settings = std::move (loaded.settings);
+        }
+        return std::make_unique<ImportCategorizer> (book, std::move (settings));
+    }
+    catch (const std::exception& error)
+    {
+        PWARN ("The local categorizer couldn't be started: %s", error.what ());
+        return nullptr;
+    }
+}
+
+ImportCategorizer::ImportCategorizer (QofBook* book, cat::Settings settings)
+    : m_book {book},
+      m_accounts {cat::account_names (book), cat::account_separator ()},
+      m_settings {std::move (settings)},
+      m_remembered {cat::remembered_file (book)}
+{
+}
+
+cat::LocalCategorizer&
+ImportCategorizer::for_account (Account* account)
+{
+    auto& slot = m_by_account[account];
+    if (!slot)
+    {
+        cat::LocalOptions options;
+        options.importing_into = full_name (account);
+        slot = std::make_unique<cat::LocalCategorizer> (m_settings, m_accounts,
+                                                        cat::past_transactions (m_book, account),
+                                                        m_remembered, options);
+    }
+    return *slot;
+}
+
+void
+ImportCategorizer::suggest (GNCImportTransInfo* info)
+{
+    if (gnc_import_TransInfo_get_destacc_selected_manually (info) ||
+        gnc_import_TransInfo_is_balanced (info))
+        return;
+    try
+    {
+        auto split = gnc_import_TransInfo_get_fsplit (info);
+        auto account = xaccSplitGetAccount (split);
+        auto answer = for_account (account).suggest_one (cat::entry_of (split));
+        if (!answer)
+            return;
+        auto dest = gnc_account_lookup_by_full_name (gnc_book_get_root_account (m_book),
+                                                     answer->account.c_str ());
+        if (!dest || dest == account)
+            return;
+        auto current = gnc_import_TransInfo_get_destacc (info);
+        if (answer->certainty >= threshold () || !current || current == dest)
+            gnc_import_TransInfo_set_suggested_destacc (info, dest, answer->certainty,
+                                                        answer->reason.c_str ());
+    }
+    catch (const std::exception& error)
+    {
+        PWARN ("The local categorizer failed: %s", error.what ());
+    }
+}
+
+void
+ImportCategorizer::accepted (GNCImportTransInfo* info)
+{
+    auto dest = gnc_import_TransInfo_get_destacc (info);
+    if (!dest || gnc_import_TransInfo_get_action (info) != GNCImport_ADD)
+        return;
+    try
+    {
+        auto split = gnc_import_TransInfo_get_fsplit (info);
+        for_account (xaccSplitGetAccount (split)).chosen (cat::entry_of (split), full_name (dest));
+    }
+    catch (const std::exception& error)
+    {
+        PWARN ("The local categorizer couldn't learn from an import: %s", error.what ());
+    }
+}
+
+void
+ImportCategorizer::save ()
+{
+    try
+    {
+        m_remembered.save ();
+    }
+    catch (const std::exception& error)
+    {
+        PWARN ("The local categorizer's remembered entries couldn't be saved: %s", error.what ());
+    }
+}
