@@ -42,6 +42,23 @@ to gets its account at once, except those whose category you chose yourself; the
 as chosen by you. If the same words already meant another account, they are moved, since a business
 name means only one account. Adding a rule lays the settings file out afresh, keeping what it says.
 
+### Editing the rules
+
+**Tools > Categorizer Rules…** (also in the import window's right-click menu, as *Edit categorizer
+rules…*) shows all the rules of the settings in use: the file chosen in Preferences, or the book's
+copy if none is. Each rule is a business name, a keyword or a pattern, with its account. Search
+them, add, edit or delete them, and change the threshold. While you type a rule, the window shows
+how many of the book's past transactions it matches, and which accounts they went to.
+
+**Save** checks the rules first: a rule needs a letter or digit and an account the book has, a
+business name or pattern can be listed only once, and a pattern can't match everything. Then it
+writes the settings file, and the book's copy follows. Anything else in the file is kept, but the
+file is laid out afresh, with each account's names as a list. If the settings were changed somewhere
+else after the window was opened, nothing is overwritten: close the window and open it again.
+
+Rules saved from the import window are used for suggestions from then on; the suggestions already
+shown stay as they were.
+
 A transaction's *category* is the account on its other side, such as `Expenses:Groceries`.
 
 ## How it decides

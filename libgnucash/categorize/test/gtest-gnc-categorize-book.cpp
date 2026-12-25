@@ -288,6 +288,33 @@ TEST_F (BookTest, without_a_file_a_rule_goes_into_the_book)
     EXPECT_NE (book_settings (m_book)->find ("Maple Plaza"), std::string::npos);
 }
 
+TEST_F (BookTest, edited_settings_are_saved_unless_changed_meanwhile)
+{
+    auto folder = std::filesystem::path {g_getenv ("GNC_DATA_HOME")} / "save-test";
+    std::filesystem::create_directories (folder);
+    auto file = folder / "rules.json";
+    write (file, R"({"version": 1, "threshold": 0.9})");
+    auto loaded = sync_settings (m_book, file).settings.value_or ("");
+
+    auto edited = std::string {R"({"version": 1, "threshold": 0.8})"} + "\n";
+    auto result = save_settings (m_book, file, loaded, edited);
+    EXPECT_TRUE (result.saved) << result.message;
+    EXPECT_EQ (read (file), edited);
+    EXPECT_EQ (book_settings (m_book), edited);
+
+    // Someone changed the file after it was loaded: nothing is overwritten.
+    write (file, R"({"version": 1, "threshold": 0.7})");
+    result = save_settings (m_book, file, edited, R"({"version": 1, "threshold": 0.6})");
+    EXPECT_FALSE (result.saved);
+    EXPECT_FALSE (result.message.empty ());
+    EXPECT_EQ (read (file), R"({"version": 1, "threshold": 0.7})");
+
+    // Without a file, into the book.
+    auto in_book = save_settings (m_book, {}, *book_settings (m_book), "{}\n");
+    EXPECT_TRUE (in_book.saved) << in_book.message;
+    EXPECT_EQ (book_settings (m_book), "{}\n");
+}
+
 TEST_F (BookTest, the_remembered_file_is_named_for_the_book)
 {
     auto file = remembered_file (m_book);

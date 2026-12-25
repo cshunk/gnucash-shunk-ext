@@ -57,6 +57,49 @@ struct RuleChange
 RuleChange add_business (const std::string& json, const std::string& name, const std::string& account,
                          const AccountNames& accounts);
 
+/* Editing all the rules at once, as the Categorizer Rules window does. */
+
+enum class RuleKind
+{
+    business,
+    keyword,
+    pattern,
+};
+
+struct EditRule
+{
+    RuleKind kind = RuleKind::business;
+    std::string text;
+    /** The full account name, or the name as written if no account has it. */
+    std::string account;
+
+    bool operator== (const EditRule&) const = default;
+};
+
+struct EditSettings
+{
+    double threshold = 0.9;
+    /** Business names, keywords and patterns, in the order of the settings. */
+    std::vector<EditRule> rules;
+
+    bool operator== (const EditSettings&) const = default;
+};
+
+/** The settings text json (which may be empty) as rules to edit. Throws std::invalid_argument,
+ *  with a translated message, if it isn't valid settings JSON. Parts that can't be read as rules
+ *  are left out here, and kept by settings_json. */
+EditSettings edit_settings (const std::string& json, const AccountNames& accounts);
+
+/** The mistakes that should stop the settings being saved, translated: a rule without a letter or
+ *  digit, a pattern that would match everything, an account the book doesn't have, a business
+ *  name or pattern listed twice, a threshold outside (0, 1]. Empty if there are none. */
+std::vector<std::string> check_settings (const EditSettings& settings, const AccountNames& accounts);
+
+/** The settings text json with its threshold, business names, keywords and patterns replaced by
+ *  these; everything else in it is kept. Accounts are written by their full names, and texts as
+ *  lists. Throws std::invalid_argument as edit_settings does. */
+std::string settings_json (const std::string& json, const EditSettings& settings);
+
 } // namespace gnc::categorize
 
 #endif

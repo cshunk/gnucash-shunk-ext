@@ -8,7 +8,7 @@
  * Modified 2026-12-25 for gnucash-shunk-ext: categories suggested  *
  * by the local categorizer, with how sure each one is.             *
  * Modified 2026-12-25: making a categorizer rule from the selected *
- * rows.                                                            *
+ * rows, and opening the Categorizer Rules window.                  *
  *                                                                  *
  * This program is free software; you can redistribute it and/or    *
  * modify it under the terms of the GNU General Public License as   *
@@ -60,6 +60,7 @@
 #include "import-categorize.hpp"
 #include "gnc-account-sel.h"
 #include "gnc-categorize-rules.hpp"
+#include "dialog-categorizer-rules.hpp"
 #include "gnc-categorize-text.hpp"
 #include "import-account-matcher.h"
 #include "import-pending-matches.h"
@@ -1399,6 +1400,16 @@ make_rule_words_changed_cb (GtkEditable *editable, RuleDialog *dialog)
 /* Makes a business-name rule for the local categorizer from the selected rows: the words they share
  * and their account, both of which the user can change. The rule goes into the settings, and every
  * row it applies to gets its account at once. */
+/* Opens the Categorizer Rules window. The rules saved there are used for suggestions from then on;
+ * the suggestions already in the window stay. */
+static void
+gnc_gen_trans_edit_rules_cb (GtkMenuItem *menuitem, GNCImportMainMatcher *info)
+{
+    if (gnc_categorizer_rules_dialog (GTK_WINDOW (info->main_widget), gnc_get_current_book ())
+        && info->categorizer)
+        info->categorizer->reload ();
+}
+
 static void
 gnc_gen_trans_make_rule_cb (GtkMenuItem *menuitem, GNCImportMainMatcher *info)
 {
@@ -1636,6 +1647,11 @@ gnc_gen_trans_view_popup_menu (GtkTreeView *treeview,
     add_menu_item (N_("Make a categorizer _rule…"),
                    info->categorizer && can_assign_acct,
                    G_CALLBACK (gnc_gen_trans_make_rule_cb));
+
+    /* Translators: Menu entry, no full stop. It opens the window of the local categorizer's rules. */
+    add_menu_item (N_("Edit categorizer rules…"),
+                   info->categorizer != nullptr,
+                   G_CALLBACK (gnc_gen_trans_edit_rules_cb));
 
     gtk_menu_attach_to_widget (GTK_MENU (menu), GTK_WIDGET (treeview), NULL);
 

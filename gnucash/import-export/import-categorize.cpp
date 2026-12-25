@@ -62,6 +62,12 @@ settings_file ()
 
 } // namespace
 
+std::filesystem::path
+categorizer_settings_file ()
+{
+    return settings_file ();
+}
+
 std::unique_ptr<ImportCategorizer>
 ImportCategorizer::create (QofBook* book)
 {
@@ -186,6 +192,22 @@ ImportCategorizer::add_rule (const std::string& name, Account* account)
     // Each account's categorizer holds a copy of the settings, so they are made again when needed.
     m_by_account.clear ();
     return result;
+}
+
+void
+ImportCategorizer::reload ()
+{
+    auto synced = cat::sync_settings (m_book, settings_file ());
+    cat::Settings settings;
+    if (synced.settings)
+    {
+        auto loaded = cat::read_settings (*synced.settings, m_accounts);
+        for (auto& problem : loaded.problems)
+            PWARN ("Categorizer settings: %s", problem.c_str ());
+        settings = std::move (loaded.settings);
+    }
+    m_settings = std::move (settings);
+    m_by_account.clear ();
 }
 
 bool

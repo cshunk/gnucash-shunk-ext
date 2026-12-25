@@ -22,6 +22,7 @@
 #ifndef IMPORT_CATEGORIZE_HPP
 #define IMPORT_CATEGORIZE_HPP
 
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <string>
@@ -33,6 +34,9 @@
 #include "gnc-categorize-settings.hpp"
 #include "gnc-local-categorizer.hpp"
 #include "import-backend.h"
+
+/** The settings file chosen in Preferences; empty if none, when the book's copy is used. */
+std::filesystem::path categorizer_settings_file ();
 
 /** The local categorizer, for one import. It suggests a category for each new transaction, and
  *  learns from the categories the user accepts. */
@@ -57,6 +61,9 @@ public:
     /** Adds a business-name rule to the settings (the file and the book's copy) and uses the new
      *  settings from now on. */
     gnc::categorize::AddRuleResult add_rule (const std::string& name, Account* account);
+
+    /** Reads the settings again, after they were edited. */
+    void reload ();
 
     /** Whether a business-name rule with this text would apply to the transaction. */
     static bool rule_applies (const std::string& name, GNCImportTransInfo* info);

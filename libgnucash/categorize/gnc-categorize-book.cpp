@@ -391,4 +391,36 @@ add_business_rule (QofBook* book, const std::filesystem::path& file, const std::
     return result;
 }
 
+SaveResult
+save_settings (QofBook* book, const std::filesystem::path& file, const std::string& loaded, const std::string& json)
+{
+    SaveResult result;
+    auto synced = sync_settings (book, file);
+    if (synced.settings.value_or (std::string {}) != loaded)
+    {
+        result.message = _("The categorizer settings were changed somewhere else after this window was opened, so "
+                           "your changes weren't saved. Close the window and open it again to see the new settings.");
+        return result;
+    }
+    if (!file.empty ())
+    {
+        if (!write_text (file, json))
+        {
+            result.message = message (_("The categorizer settings file “%s” couldn't be written."), shown (file).c_str ());
+            return result;
+        }
+        sync_settings (book, file);
+    }
+    else if (qof_book_is_readonly (book))
+    {
+        result.message = _("The book is read-only and there is no categorizer settings file, so the settings "
+                           "couldn't be saved.");
+        return result;
+    }
+    else
+        set_book_settings (book, json);
+    result.saved = true;
+    return result;
+}
+
 } // namespace gnc::categorize

@@ -360,6 +360,8 @@ gnucash/import-export/csv-imp/gnc-tokenizer-fw.cpp
 gnucash/import-export/customer-import/dialog-customer-import.c
 gnucash/import-export/customer-import/dialog-customer-import-gui.c
 gnucash/import-export/customer-import/gnc-plugin-customer-import.c
+gnucash/import-export/dialog-categorizer-rules.cpp
+gnucash/import-export/gnc-plugin-categorizer-rules.cpp
 gnucash/import-export/import-account-matcher.cpp
 gnucash/import-export/import-backend.cpp
 gnucash/import-export/import-categorize.cpp
@@ -531,6 +533,7 @@ gnucash/ui/gnc-plugin-basic-commands.ui
 gnucash/ui/gnc-plugin-bi-import.ui
 gnucash/ui/gnc-plugin-budget.ui
 gnucash/ui/gnc-plugin-business.ui
+gnucash/ui/gnc-plugin-categorizer-rules.ui
 gnucash/ui/gnc-plugin-csv-export.ui
 gnucash/ui/gnc-plugin-csv-import.ui
 gnucash/ui/gnc-plugin-customer-import.ui

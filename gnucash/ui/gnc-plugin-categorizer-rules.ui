@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<!-- Added 2026-12-25 for gnucash-shunk-ext: the Categorizer Rules command. -->
+<interface>
+
+  <menu id="ToolsPlaceholder1">
+    <item>
+      <attribute name="label" translatable="yes">Categori_zer Rules…</attribute>
+      <attribute name="action">gnc-plugin-categorizer-rules-actions.CategorizerRulesAction</attribute>
+      <attribute name="tooltip" translatable="yes">See and change the rules the local categorizer uses to choose categories for imported transactions</attribute>
+    </item>
+  </menu>
+
+</interface>

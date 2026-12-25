@@ -116,6 +116,19 @@ struct AddRuleResult
 AddRuleResult add_business_rule (QofBook* book, const std::filesystem::path& file, const std::string& name,
                                  const std::string& account);
 
+struct SaveResult
+{
+    bool saved = false;
+    /** What went wrong, for the user, translated. */
+    std::string message;
+};
+
+/** Saves settings edited from the text loaded, which sync_settings gave when editing began: into
+ *  the settings file, which the book's copy then follows, or with an empty path into the book's
+ *  copy. Refused if the settings have changed since then, so that no one's changes are lost. */
+SaveResult save_settings (QofBook* book, const std::filesystem::path& file, const std::string& loaded,
+                          const std::string& json);
+
 } // namespace gnc::categorize
 
 #endif

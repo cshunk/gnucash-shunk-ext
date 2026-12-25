@@ -367,6 +367,88 @@ TEST (CategorizeRules, numbers_in_a_rule_tell_accounts_apart)
     EXPECT_EQ (categorizer.suggest_one ({"1234 ONLINE MAPLE BANK", ""})->account, "Expenses:Shopping");
 }
 
+// Editing all the rules
+
+TEST (CategorizeEdit, settings_become_rules_in_their_order)
+{
+    auto edit = edit_settings (R"({"version": 1, "threshold": 0.85,
+        "businesses": {"Fuel": ["Shell Oil", "Exxon"], "Expenses:Dining": "Corner Cafe, Pizza Place"},
+        "patterns": {"*ONLINE*STORE*": "Expenses:Shopping"},
+        "keywords": {"Expenses:Shopping": "Store"},
+        "methods": ["business"]})", accounts);
+    EXPECT_DOUBLE_EQ (edit.threshold, 0.85);
+    using K = RuleKind;
+    EXPECT_EQ (edit.rules, (std::vector<EditRule> {
+        {K::business, "Shell Oil", "Expenses:Auto:Fuel"}, {K::business, "Exxon", "Expenses:Auto:Fuel"},
+        {K::business, "Corner Cafe", "Expenses:Dining"}, {K::business, "Pizza Place", "Expenses:Dining"},
+        {K::pattern, "*ONLINE*STORE*", "Expenses:Shopping"}, {K::keyword, "Store", "Expenses:Shopping"}}));
+    EXPECT_EQ (edit_settings ("", accounts), EditSettings {});
+    EXPECT_THROW (edit_settings ("{oops", accounts), std::invalid_argument);
+}
+
+TEST (CategorizeEdit, an_account_not_in_the_book_is_kept_as_written)
+{
+    auto edit = edit_settings (R"({"businesses": {"Expenses:Gone": "Old Shop"}})", accounts);
+    ASSERT_EQ (edit.rules.size (), 1u);
+    EXPECT_EQ (edit.rules[0].account, "Expenses:Gone");
+    auto problems = check_settings (edit, accounts);
+    ASSERT_EQ (problems.size (), 1u);
+    EXPECT_NE (problems[0].find ("Expenses:Gone"), std::string::npos);
+}
+
+TEST (CategorizeEdit, mistakes_are_found)
+{
+    using K = RuleKind;
+    EditSettings edit {1.5, {{K::business, "Shell Oil", "Expenses:Auto:Fuel"},
+                             {K::business, "SHELL  OIL", "Expenses:Dining"},
+                             {K::business, "--", "Expenses:Dining"},
+                             {K::pattern, "**", "Expenses:Dining"},
+                             {K::pattern, "A*B", "Expenses:Dining"},
+                             {K::pattern, "A*B", "Expenses:Shopping"},
+                             {K::keyword, "Store", ""},
+                             {K::keyword, "Fuel", "Expenses:Auto:Fuel"},
+                             {K::keyword, "Fuel", "Expenses:Dining"}}};
+    auto problems = check_settings (edit, accounts);
+    // The threshold, the name listed twice, no letters, matching everything, the pattern listed
+    // twice, no account. Keywords may be listed for several accounts.
+    EXPECT_EQ (problems.size (), 6u);
+    edit.threshold = 1;
+    edit.rules = {{K::business, "Shell Oil", "Expenses:Auto:Fuel"}};
+    EXPECT_TRUE (check_settings (edit, accounts).empty ());
+}
+
+TEST (CategorizeEdit, rules_are_written_back_keeping_the_rest)
+{
+    auto json = R"({"version": 1, "methods": ["business", "keyword"], "threshold": 0.9,
+        "businesses": {"Fuel": "Shell Oil", "Expenses:Dining": ["Corner Cafe"]}, "keywords": {"Fuel": "Gas"}})";
+    auto edit = edit_settings (json, accounts);
+    edit.threshold = 0.8;
+    edit.rules.erase (edit.rules.begin () + 1); // Corner Cafe
+    edit.rules.push_back ({RuleKind::pattern, "CITY OF*WATER", "Expenses:Utilities:Water"});
+    auto written = settings_json (json, edit);
+    EXPECT_EQ (written, R"({
+  "version": 1,
+  "methods": ["business", "keyword"],
+  "threshold": 0.8,
+  "businesses": {
+    "Expenses:Auto:Fuel": ["Shell Oil"]
+  },
+  "keywords": {
+    "Expenses:Auto:Fuel": ["Gas"]
+  },
+  "patterns": {
+    "CITY OF*WATER": "Expenses:Utilities:Water"
+  }
+}
+)");
+    // Read again, it is the same.
+    EXPECT_EQ (edit_settings (written, accounts).rules.size (), 3u);
+    EXPECT_EQ (settings_json (written, edit_settings (written, accounts)), written);
+    // A section left empty goes.
+    edit.rules.clear ();
+    EXPECT_EQ (settings_json (json, edit).find ("businesses"), std::string::npos);
+}
+
 // Keeping the file and the book's copy in step
 
 TEST (CategorizeSync, nothing_anywhere)

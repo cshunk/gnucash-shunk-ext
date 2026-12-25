@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <map>
 #include <stdexcept>
 
 #include <boost/json.hpp>
@@ -383,6 +384,150 @@ add_business (const std::string& text, const std::string& name, const std::strin
     write (change.json, root, 0);
     change.json += "\n";
     return change;
+}
+
+namespace
+{
+
+json::object
+settings_object (const std::string& text)
+{
+    if (text.find_first_not_of (" \t\r\n") == std::string::npos)
+        return json::object {{"version", 1}};
+    boost::system::error_code error;
+    auto root = json::parse (text, error);
+    if (error)
+        fail (message (_("The categorizer settings aren't valid JSON (%s). Correct the settings file first."),
+                       error.message ().c_str ()));
+    if (!root.is_object ())
+        fail (_("The categorizer settings should be a JSON object."));
+    return std::move (root.get_object ());
+}
+
+const char*
+section_of (RuleKind kind)
+{
+    switch (kind)
+    {
+    case RuleKind::keyword:
+        return "keywords";
+    case RuleKind::pattern:
+        return "patterns";
+    default:
+        return "businesses";
+    }
+}
+
+} // namespace
+
+EditSettings
+edit_settings (const std::string& text, const AccountNames& accounts)
+{
+    auto root = settings_object (text);
+    EditSettings settings;
+    if (auto threshold = root.if_contains ("threshold"); threshold && threshold->is_number ())
+        settings.threshold = threshold->to_number<double> ();
+    auto full = [&accounts](std::string_view name) {
+        std::string written {name};
+        return accounts.find (written).value_or (written);
+    };
+    // The file's own order of the sections, then of the accounts and names in each.
+    for (auto& section : root)
+    {
+        auto key = section.key ();
+        RuleKind kind;
+        if (key == "businesses")
+            kind = RuleKind::business;
+        else if (key == "keywords")
+            kind = RuleKind::keyword;
+        else if (key == "patterns")
+            kind = RuleKind::pattern;
+        else
+            continue;
+        if (!section.value ().is_object ())
+            continue;
+        for (auto& member : section.value ().get_object ())
+        {
+            if (kind == RuleKind::pattern)
+            {
+                if (member.value ().is_string ())
+                    settings.rules.push_back ({kind, std::string {member.key ()}, full (member.value ().get_string ())});
+                continue;
+            }
+            auto account = full (member.key ());
+            for (auto& name : names_of (member.value ()))
+                settings.rules.push_back ({kind, name, account});
+        }
+    }
+    return settings;
+}
+
+std::vector<std::string>
+check_settings (const EditSettings& settings, const AccountNames& accounts)
+{
+    std::vector<std::string> problems;
+    if (!(settings.threshold > 0 && settings.threshold <= 1))
+        problems.push_back (_("The threshold should be above 0 and no more than 1."));
+    std::map<std::string, std::string> businesses, patterns;
+    for (auto& rule : settings.rules)
+    {
+        if (rule.kind == RuleKind::pattern ? Pattern {rule.text}.empty () : joined (rule.text).empty ())
+        {
+            problems.push_back (rule.kind == RuleKind::pattern
+                                ? message (_("The pattern “%s” would match everything."), rule.text.c_str ())
+                                : message (_("The rule “%s” needs at least one letter or digit."), rule.text.c_str ()));
+            continue;
+        }
+        if (rule.account.empty ())
+            problems.push_back (message (_("The rule “%s” has no account."), rule.text.c_str ()));
+        else if (!accounts.contains (rule.account))
+            problems.push_back (message (_("The rule “%s” is for the account “%s”, which the book doesn't have."),
+                                         rule.text.c_str (), rule.account.c_str ()));
+        if (rule.kind == RuleKind::keyword)
+            continue;
+        auto& seen = rule.kind == RuleKind::pattern ? patterns : businesses;
+        auto key = rule.kind == RuleKind::pattern ? rule.text : joined (rule.text);
+        auto [it, added] = seen.emplace (key, rule.account);
+        if (!added)
+            problems.push_back (rule.kind == RuleKind::pattern
+                                ? message (_("The pattern “%s” is listed twice."), rule.text.c_str ())
+                                : message (_("The business name “%s” is listed twice. A business name can mean only "
+                                             "one account."), rule.text.c_str ()));
+    }
+    return problems;
+}
+
+std::string
+settings_json (const std::string& text, const EditSettings& settings)
+{
+    auto root = settings_object (text);
+    root["threshold"] = settings.threshold;
+    for (auto kind : {RuleKind::business, RuleKind::keyword, RuleKind::pattern})
+    {
+        json::object section;
+        for (auto& rule : settings.rules)
+        {
+            if (rule.kind != kind)
+                continue;
+            if (kind == RuleKind::pattern)
+            {
+                section[rule.text] = json::string {rule.account};
+                continue;
+            }
+            auto& list = section[rule.account];
+            if (!list.is_array ())
+                list = json::array {};
+            list.get_array ().emplace_back (rule.text);
+        }
+        if (section.empty ())
+            root.erase (section_of (kind));
+        else
+            root[section_of (kind)] = std::move (section);
+    }
+    std::string result;
+    write (result, root, 0);
+    result += "\n";
+    return result;
 }
 
 } // namespace gnc::categorize
