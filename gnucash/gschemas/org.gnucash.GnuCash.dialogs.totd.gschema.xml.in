@@ -1,3 +1,4 @@
+<!-- Modified 2026-12-25 for gnucash-shunk-ext: the tip of the day is off by default. -->
 <schemalist gettext-domain="@PROJECT_NAME@">
   <schema id="org.gnucash.GnuCash.dialogs.totd" path="/org/gnucash/GnuCash/dialogs/tip-of-the-day/">
     <key name="current-tip" type="i">
@@ -13,7 +14,7 @@
         followed by the width and height of the window.</description>
     </key>
     <key name="show-at-startup" type="b">
-      <default>true</default>
+      <default>false</default>
       <summary>Show "Tip Of The Day" at GnuCash start</summary>
       <description>Enables the "Tip Of The Day" when GnuCash starts up. If active, the dialog will be shown. Otherwise it will not be shown.</description>
     </key>
