@@ -1,5 +1,5 @@
 # CMakeLists.txt for gnucash/import-export
-# Modified 2026-12-25 for gnucash-shunk-ext: the local categorizer in the import window.
+# Modified 2026-12-25 for gnucash-shunk-ext: the local categorizer in the import window; importing orders.
 
 add_subdirectory(test)
 
@@ -11,6 +11,7 @@ add_subdirectory(csv-imp)
 add_subdirectory(customer-import)
 add_subdirectory(log-replay)
 add_subdirectory(ofx)
+add_subdirectory(orders)
 add_subdirectory(qif-imp)
 
 
@@ -83,6 +84,6 @@ set_local_dist(import_export_DIST_local CMakeLists.txt ${generic_import_SOURCES}
 
 set(import_export_DIST ${import_export_DIST_local} ${aqbanking_DIST} ${bi_import_DIST}
         ${csv_export_DIST} ${csv_import_DIST} ${customer_import_DIST}
-        ${log_report_DIST} ${ofx_DIST} ${qif_DIST} ${qif_import_DIST}
+        ${log_report_DIST} ${ofx_DIST} ${orders_DIST} ${qif_DIST} ${qif_import_DIST}
         ${test_generic_import_DIST}
         PARENT_SCOPE)

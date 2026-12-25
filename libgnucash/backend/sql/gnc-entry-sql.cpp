@@ -1,6 +1,9 @@
 /********************************************************************\
  * gnc-entry-sql.c -- entry sql backend                             *
  *                                                                  *
+ * Modified 2026-12-25 for gnucash-shunk-ext: a loaded entry is     *
+ * added to its order's list of entries.                            *
+ *                                                                  *
  * This program is free software; you can redistribute it and/or    *
  * modify it under the terms of the GNU General Public License as   *
  * published by the Free Software Foundation; either version 2 of   *
@@ -61,6 +64,7 @@ static QofLogModule log_module = G_LOG_DOMAIN;
 
 static void entry_set_invoice (gpointer pObject, gpointer val);
 static void entry_set_bill (gpointer pObject, gpointer val);
+static void entry_set_order (gpointer pObject, gpointer val);
 
 static EntryVec col_table
 ({
@@ -120,7 +124,7 @@ static EntryVec col_table
     gnc_sql_make_table_entry<CT_OWNERREF>("billto", 0, 0, ENTRY_BILLTO, true),
     gnc_sql_make_table_entry<CT_ORDERREF>("order_guid", 0, 0,
                                           (QofAccessFunc)gncEntryGetOrder,
-                                          (QofSetterFunc)gncEntrySetOrder),
+                                          (QofSetterFunc)entry_set_order),
 });
 
 GncSqlEntryBackend::GncSqlEntryBackend() :
@@ -142,6 +146,18 @@ entry_set_invoice (gpointer pObject, gpointer val)
     invoice = GNC_INVOICE (val);
 
     gncInvoiceAddEntry (invoice, entry);
+}
+
+/* Like entry_set_invoice: the order must list the entry too, as when it is read from XML. */
+static void
+entry_set_order (gpointer pObject, gpointer val)
+{
+    g_return_if_fail (pObject != NULL);
+    g_return_if_fail (GNC_IS_ENTRY (pObject));
+    g_return_if_fail (val != NULL);
+    g_return_if_fail (GNC_IS_ORDER (val));
+
+    gncOrderAddEntry (GNC_ORDER (val), GNC_ENTRY (pObject));
 }
 
 static void

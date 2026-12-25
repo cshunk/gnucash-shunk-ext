@@ -3,6 +3,9 @@
  *                                                                  *
  * Copyright 2016 John Ralls <jralls@ceridwen.us>                   *
  *                                                                  *
+ * Modified 2026-12-25 for gnucash-shunk-ext: orders are loaded     *
+ * before their entries.                                            *
+ *                                                                  *
  * This program is free software; you can redistribute it and/or    *
  * modify it under the terms of the GNU General Public License as   *
  * published by the Free Software Foundation; either version 2 of   *
@@ -219,9 +222,10 @@ GncSqlBackend::create_tables() noexcept
 static const StrVec fixed_load_order
 { GNC_ID_BOOK, GNC_ID_COMMODITY, GNC_ID_ACCOUNT, GNC_ID_LOT, GNC_ID_TRANS };
 
-/* Order in which business objects need to be loaded */
+/* Order in which business objects need to be loaded. Invoices and orders must come before their
+ * entries, which find them by GUID. */
 static const StrVec business_fixed_load_order =
-{ GNC_ID_BILLTERM, GNC_ID_TAXTABLE, GNC_ID_INVOICE };
+{ GNC_ID_BILLTERM, GNC_ID_TAXTABLE, GNC_ID_INVOICE, GNC_ID_ORDER };
 
 void
 GncSqlBackend::ObjectBackendRegistry::load_remaining(GncSqlBackend* sql_be)

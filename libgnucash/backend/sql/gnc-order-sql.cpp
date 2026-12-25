@@ -1,6 +1,10 @@
 /********************************************************************\
  * gnc-order-sql.c -- order sql backend                             *
  *                                                                  *
+ * Modified 2026-12-25 for gnucash-shunk-ext: open orders can be    *
+ * saved (date_closed may be NULL) and stay open when loaded, and   *
+ * the active flag is saved.                                        *
+ *                                                                  *
  * This program is free software; you can redistribute it and/or    *
  * modify it under the terms of the GNU General Public License as   *
  * published by the Free Software Foundation; either version 2 of   *
@@ -45,7 +49,7 @@
 [[maybe_unused]] static QofLogModule log_module = G_LOG_DOMAIN;
 
 #define TABLE_NAME "orders"
-#define TABLE_VERSION 1
+#define TABLE_VERSION 2
 
 #define MAX_ID_LEN 2048
 #define MAX_NOTES_LEN 2048
@@ -59,10 +63,10 @@ static EntryVec col_table
                                         "notes"),
     gnc_sql_make_table_entry<CT_STRING>(
         "reference", MAX_REFERENCE_LEN, COL_NNUL, "reference"),
-    gnc_sql_make_table_entry<CT_BOOLEAN>("active", 0, COL_NNUL, "order"),
+    gnc_sql_make_table_entry<CT_BOOLEAN>("active", 0, COL_NNUL, "active"),
     gnc_sql_make_table_entry<CT_TIME>("date_opened", 0, COL_NNUL,
                                           "date-opened"),
-    gnc_sql_make_table_entry<CT_TIME>("date_closed", 0, COL_NNUL,
+    gnc_sql_make_table_entry<CT_TIME>("date_closed", 0, 0,
                                           "date-closed"),
     gnc_sql_make_table_entry<CT_OWNERREF>("owner", 0, COL_NNUL,
                                           ORDER_OWNER, true),
@@ -71,6 +75,30 @@ static EntryVec col_table
 GncSqlOrderBackend::GncSqlOrderBackend() :
     GncSqlObjectBackend(TABLE_VERSION, GNC_ID_ORDER,
                         TABLE_NAME, col_table) {}
+
+/* ================================================================= */
+void
+GncSqlOrderBackend::create_tables (GncSqlBackend* sql_be)
+{
+    g_return_if_fail (sql_be != NULL);
+
+    auto version = sql_be->get_table_version (TABLE_NAME);
+    if (version == 0)
+    {
+        sql_be->create_table (TABLE_NAME, TABLE_VERSION, col_table);
+    }
+    else if (version < TABLE_VERSION)
+    {
+        /* Upgrade:
+             1->2: an open order's date_closed can be NULL
+        */
+        sql_be->upgrade_table (TABLE_NAME, col_table);
+        sql_be->set_table_version (TABLE_NAME, TABLE_VERSION);
+
+        PINFO ("Orders table upgraded from version %d to version %d\n", version,
+               TABLE_VERSION);
+    }
+}
 
 static GncOrder*
 load_single_order (GncSqlBackend* sql_be, GncSqlRow& row)
@@ -87,6 +115,13 @@ load_single_order (GncSqlBackend* sql_be, GncSqlRow& row)
         pOrder = gncOrderCreate (sql_be->book());
     }
     gnc_sql_load_object (sql_be, row, GNC_ID_ORDER, pOrder, col_table);
+    /* An open order's date_closed is NULL, which loads as 0; open means INT64_MAX. */
+    if (gncOrderGetDateClosed (pOrder) == 0)
+    {
+        gncOrderBeginEdit (pOrder);
+        gncOrderSetDateClosed (pOrder, INT64_MAX);
+        gncOrderCommitEdit (pOrder);
+    }
     qof_instance_mark_clean (QOF_INSTANCE (pOrder));
 
     return pOrder;

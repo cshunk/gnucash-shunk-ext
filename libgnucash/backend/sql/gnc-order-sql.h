@@ -1,6 +1,8 @@
 /*
  * gnc-order-sql.h -- order sql backend
  *
+ * Modified 2026-12-25 for gnucash-shunk-ext: tables are upgraded.
+ *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License as
  * published by the Free Software Foundation; either version 2 of
@@ -33,6 +35,7 @@ class GncSqlOrderBackend : public GncSqlObjectBackend
 public:
     GncSqlOrderBackend();
     void load_all(GncSqlBackend*) override;
+    void create_tables(GncSqlBackend*) override;
     bool write(GncSqlBackend*) override;
 };
 

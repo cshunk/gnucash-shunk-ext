@@ -1,0 +1,9 @@
+# CMakeLists.txt for gnucash/import-export/orders/test
+# Added 2026-12-25 for gnucash-shunk-ext.
+
+set(order_storage_test_INCLUDES ${CMAKE_BINARY_DIR}/common ${CMAKE_SOURCE_DIR}/libgnucash/engine)
+set(order_storage_test_LIBS gnc-engine gtest)
+gnc_add_test(test-order-storage gtest-order-storage.cpp
+  order_storage_test_INCLUDES order_storage_test_LIBS)
+
+set_dist_list(test_orders_DIST CMakeLists.txt gtest-order-storage.cpp)

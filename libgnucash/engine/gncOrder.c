@@ -1,6 +1,9 @@
 /********************************************************************\
  * gncOrder.c -- the Core Business Order                            *
  *                                                                  *
+ * Modified 2026-12-25 for gnucash-shunk-ext: the date properties   *
+ * are set from the boxed Time64 they are declared with.            *
+ *                                                                  *
  * This program is free software; you can redistribute it and/or    *
  * modify it under the terms of the GNU General Public License as   *
  * published by the Free Software Foundation; either version 2 of   *
@@ -172,11 +175,17 @@ gnc_order_set_property (GObject         *object,
         gncOrderSetActive(order, g_value_get_boolean(value));
         break;
     case PROP_DATE_OPENED:
-        gncOrderSetDateOpened(order, g_value_get_int64(value));
+    {
+        const Time64 *t = g_value_get_boxed(value);
+        gncOrderSetDateOpened(order, t ? t->t : 0);
         break;
+    }
     case PROP_DATE_CLOSED:
-        gncOrderSetDateClosed(order, g_value_get_int64(value));
+    {
+        const Time64 *t = g_value_get_boxed(value);
+        gncOrderSetDateClosed(order, t ? t->t : 0);
         break;
+    }
     case PROP_REFERENCE:
         gncOrderSetReference(order, g_value_get_string(value));
         break;
