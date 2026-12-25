@@ -1,4 +1,4 @@
-# Modified 2026-12-24 for gnucash-shunk-ext: instructions for cloud saving.
+# Modified 2026-12-24 for gnucash-shunk-ext: instructions for cloud saving and the local categorizer.
 add_subdirectory(examples)
 
 set(doc_DATA
@@ -7,7 +7,8 @@ set(doc_DATA
 
 set(doc_noinst_DATA
         CMakeLists.txt gnucash.1.in
-        gnucash-cli.1.in tip_of_the_day.list.c README.txt cloud-saving.md)
+        gnucash-cli.1.in tip_of_the_day.list.c README.txt cloud-saving.md
+        local-categorizer.md)
 
 install(FILES ${doc_DATA} DESTINATION  ${CMAKE_INSTALL_DOCDIR})
 

@@ -625,6 +625,9 @@ libgnucash/backend/xml/sixtp-dom-parsers.cpp
 libgnucash/backend/xml/sixtp-stack.cpp
 libgnucash/backend/xml/sixtp-to-dom-parser.cpp
 libgnucash/backend/xml/sixtp-utils.cpp
+libgnucash/categorize/gnc-categorize-settings.cpp
+libgnucash/categorize/gnc-categorize-text.cpp
+libgnucash/categorize/gnc-local-categorizer.cpp
 libgnucash/cloud/gnc-cloud-files.cpp
 libgnucash/cloud/gnc-cloud-folder-store.cpp
 libgnucash/cloud/gnc-cloud-google-auth.cpp

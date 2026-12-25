@@ -1,0 +1,417 @@
+/********************************************************************\
+ * gtest-gnc-local-categorizer.cpp -- Tests of the local            *
+ *                                    categorizer.                  *
+ *                                                                  *
+ * Copyright (C) 2026 the gnucash-shunk-ext authors                 *
+ *                                                                  *
+ * This program is free software; you can redistribute it and/or    *
+ * modify it under the terms of the GNU General Public License as   *
+ * published by the Free Software Foundation; either version 2 of   *
+ * the License, or (at your option) any later version.              *
+ *                                                                  *
+ * This program is distributed in the hope that it will be useful,  *
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of   *
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the    *
+ * GNU General Public License for more details.                     *
+ *                                                                  *
+ * You should have received a copy of the GNU General Public License*
+ * along with this program; if not, see                             *
+ * <https://www.gnu.org/licenses/>                                  *
+\********************************************************************/
+
+// Every transaction, business and number here is made up.
+
+#include <gtest/gtest.h>
+
+#include <filesystem>
+#include <fstream>
+
+#include <glib.h>
+
+#include "gnc-categorize-settings.hpp"
+#include "gnc-categorize-text.hpp"
+#include "gnc-local-categorizer.hpp"
+
+namespace fs = std::filesystem;
+using namespace gnc::categorize;
+
+namespace
+{
+
+const AccountNames accounts {{
+    "Assets:Checking",
+    "Expenses:Weekly Expenses",
+    "Expenses:Auto:Fuel",
+    "Expenses:Shopping",
+    "Expenses:Dining",
+    "Expenses:Utilities:Electric",
+    "Expenses:Utilities:Water",
+    "Income:Salary",
+    "Liabilities:Credit Card",
+    "Expenses:Gifts",
+    "Income:Gifts",
+}};
+
+Settings
+settings (const std::string& json)
+{
+    auto loaded = read_settings (json, accounts);
+    EXPECT_TRUE (loaded.problems.empty ()) << loaded.problems.front ();
+    return loaded.settings;
+}
+
+bool
+found (const std::string& pattern, const std::string& text)
+{
+    return Pattern {pattern}.found_in (to_u32 (strip (text)));
+}
+
+class TempDir
+{
+public:
+    TempDir ()
+    {
+        auto name = g_dir_make_tmp ("gnc-categorize-XXXXXX", nullptr);
+        m_path = name;
+        g_free (name);
+    }
+    ~TempDir () { std::error_code e; fs::remove_all (m_path, e); }
+    const fs::path& path () const { return m_path; }
+
+private:
+    fs::path m_path;
+};
+
+} // namespace
+
+// Text
+
+TEST (CategorizeText, strip_removes_whitespace_and_case)
+{
+    EXPECT_EQ (strip ("WALMART  STORE\t#12"), strip ("walmart store #12"));
+    EXPECT_EQ (strip (" A b\nC "), "abc");
+    EXPECT_EQ (strip (""), "");
+    EXPECT_EQ (strip ("ÉCOLE Café"), strip ("écolecafé"));
+}
+
+TEST (CategorizeText, entry_text_joins_description_and_memo)
+{
+    EXPECT_EQ (entry_text ({"SHOP", "REF 1"}), "SHOP REF 1");
+    EXPECT_EQ (entry_text ({"SHOP", ""}), "SHOP");
+    EXPECT_EQ (entry_text ({"", "REF 1"}), "REF 1");
+}
+
+TEST (CategorizeText, tokens_split_at_punctuation)
+{
+    EXPECT_EQ (tokens ("ACH-DEBIT 00123456/XYZ  utility.co"),
+               (std::vector<std::string> {"ach", "debit", "00123456", "xyz", "utility", "co"}));
+    EXPECT_TRUE (tokens (" -- ").empty ());
+    EXPECT_EQ (length ("café"), 4u);
+}
+
+TEST (CategorizeText, patterns_use_wildcards_anywhere)
+{
+    EXPECT_TRUE (found ("*AMZN*MKTP*", "AMZN Mktp US*1A2B3C"));
+    EXPECT_TRUE (found ("AMZN*MKTP", "POS AMZN Mktp US")); // found anywhere
+    EXPECT_FALSE (found ("AMZN*MKTP", "MKTP AMZN"));
+    EXPECT_TRUE (found ("PAYMENT*THANK YOU", "PAYMENT - THANKYOU")); // whitespace doesn't count
+    EXPECT_TRUE (found ("ST?RE", "store"));
+    EXPECT_FALSE (found ("ST?RE", "stre"));
+    EXPECT_TRUE (found ("SHOP #[0-9][0-9]", "Shop #42 Main St"));
+    EXPECT_FALSE (found ("SHOP #[0-9][0-9]", "Shop #4x"));
+    EXPECT_TRUE (found ("SHOP #[!0-9]", "Shop #x"));
+    EXPECT_FALSE (found ("SHOP #[!0-9]", "Shop #4"));
+    EXPECT_TRUE (found ("a[]]b", "a]b"));
+    EXPECT_TRUE (found ("50\\*OFF", "50*off"));
+    EXPECT_FALSE (found ("50\\*OFF", "50 percent off"));
+    EXPECT_TRUE (found ("[abc", "x[abc")); // no closing ']': plain
+    EXPECT_TRUE (Pattern {"**"}.empty ());
+    EXPECT_TRUE (Pattern {"  "}.empty ());
+    EXPECT_FALSE (Pattern {"?"}.empty ());
+    // Backtracking: the first "a" isn't the right start.
+    EXPECT_TRUE (found ("a*b*c", "aaxbyyc"));
+    EXPECT_FALSE (found ("a*b*c", "aaxbyy"));
+}
+
+// Settings file
+
+TEST (CategorizeSettings, reads_every_part)
+{
+    auto s = settings (R"({
+        "version": 1,
+        "threshold": 0.85,
+        "keywords": { "Expenses:Weekly Expenses": "Walmart, Groceries" },
+        "businesses": { "Fuel": ["Shell Oil", "Exxon"], "Expenses:Dining": "Joe's Diner" },
+        "patterns": { "*AMZN*MKTP*": "Expenses:Shopping", "util.co": "Electric" }
+    })");
+    EXPECT_DOUBLE_EQ (s.threshold, 0.85);
+    ASSERT_EQ (s.keywords.size (), 2u);
+    EXPECT_EQ (s.keywords[0].text, "Walmart");
+    EXPECT_EQ (s.keywords[1].text, "Groceries");
+    EXPECT_EQ (s.keywords[1].stripped, "groceries");
+    EXPECT_EQ (s.keywords[1].account, "Expenses:Weekly Expenses");
+    ASSERT_EQ (s.businesses.size (), 3u);
+    EXPECT_EQ (s.businesses[0].account, "Expenses:Auto:Fuel"); // its own name is unique
+    EXPECT_EQ (s.businesses[0].stripped, "shelloil");
+    EXPECT_EQ (s.businesses[2].text, "Joe's Diner");
+    ASSERT_EQ (s.patterns.size (), 2u);
+    EXPECT_EQ (s.patterns[1].text, "util.co"); // a dot in a key isn't a path
+    EXPECT_EQ (s.patterns[1].account, "Expenses:Utilities:Electric");
+    EXPECT_FALSE (s.fingerprint.empty ());
+}
+
+TEST (CategorizeSettings, everything_is_optional)
+{
+    auto s = settings ("{}");
+    EXPECT_DOUBLE_EQ (s.threshold, 0.9);
+    EXPECT_TRUE (s.keywords.empty () && s.businesses.empty () && s.patterns.empty ());
+}
+
+TEST (CategorizeSettings, reports_mistakes_and_uses_the_rest)
+{
+    auto loaded = read_settings (R"({
+        "threshold": 1.5,
+        "colour": "blue",
+        "businesses": { "Nowhere": "X", "Gifts": "Y", "Expenses:Dining": ["Cafe One", {"a": 1}],
+                        "Expenses:Shopping": "Big Box,, " },
+        "patterns": { "**": "Expenses:Shopping", "SHOP*": ["Expenses:Shopping"] }
+    })", accounts);
+    EXPECT_DOUBLE_EQ (loaded.settings.threshold, 0.9);
+    // Threshold, unknown setting, unknown account, ambiguous short name, bad list,
+    // a pattern matching everything, and an account that isn't text.
+    EXPECT_EQ (loaded.problems.size (), 7u);
+    ASSERT_EQ (loaded.settings.businesses.size (), 1u);
+    EXPECT_EQ (loaded.settings.businesses[0].text, "Big Box");
+    EXPECT_TRUE (loaded.settings.patterns.empty ());
+}
+
+TEST (CategorizeSettings, reports_bad_json_with_its_line)
+{
+    auto loaded = read_settings ("{\n  \"threshold\": 0.9,\n  oops\n}", accounts);
+    ASSERT_EQ (loaded.problems.size (), 1u);
+    EXPECT_NE (loaded.problems[0].find ("3"), std::string::npos) << loaded.problems[0];
+}
+
+TEST (CategorizeSettings, reports_a_missing_file)
+{
+    auto loaded = load_settings ("no-such-categorizer-settings.json", accounts);
+    EXPECT_EQ (loaded.problems.size (), 1u);
+    EXPECT_TRUE (loaded.settings.fingerprint.empty ());
+}
+
+TEST (CategorizeSettings, the_fingerprint_follows_the_content)
+{
+    EXPECT_EQ (settings ("{}").fingerprint, settings ("{}").fingerprint);
+    EXPECT_NE (settings ("{}").fingerprint, settings (R"({"threshold": 0.8})").fingerprint);
+}
+
+// The methods
+
+TEST (LocalCategorizer, same_entry_with_one_category_is_certain)
+{
+    RememberedEntries remembered;
+    LocalCategorizer local {{}, accounts,
+                            {{{"CITY WATER DEPT", ""}, "Expenses:Utilities:Water"},
+                             {{"City Water  Dept", ""}, "Expenses:Utilities:Water"},
+                             {{"GIFT", ""}, "Expenses:Gifts"},
+                             {{"GIFT", ""}, "Income:Gifts"}},
+                            remembered};
+    auto answer = local.suggest_one ({"CITY WATER DEPT", ""});
+    ASSERT_TRUE (answer);
+    EXPECT_EQ (answer->account, "Expenses:Utilities:Water");
+    EXPECT_DOUBLE_EQ (answer->certainty, 1.0);
+    EXPECT_NE (answer->reason.find ('2'), std::string::npos) << answer->reason;
+    EXPECT_FALSE (local.suggest_one ({"GIFT", ""})); // two categories
+    EXPECT_FALSE (local.suggest_one ({"NEVER SEEN", ""}));
+    EXPECT_FALSE (local.suggest_one ({" ", ""}));
+}
+
+TEST (LocalCategorizer, business_names_are_certain)
+{
+    RememberedEntries remembered;
+    LocalCategorizer local {settings (R"({"businesses": {"Fuel": "Shell Oil", "Expenses:Dining": "Shell Oil Cafe"}})"),
+                            accounts, {}, remembered};
+    auto answer = local.suggest_one ({"SHELLOIL 1234 ANYTOWN", ""});
+    ASSERT_TRUE (answer);
+    EXPECT_EQ (answer->account, "Expenses:Auto:Fuel");
+    EXPECT_DOUBLE_EQ (answer->certainty, 1.0);
+    EXPECT_NE (answer->reason.find ("Shell Oil"), std::string::npos);
+    // Both names are in it, and they disagree.
+    EXPECT_FALSE (local.suggest_one ({"SHELL OIL CAFE", ""}));
+}
+
+TEST (LocalCategorizer, patterns_are_certain)
+{
+    RememberedEntries remembered;
+    LocalCategorizer local {settings (R"({"patterns": {"*AMZN*MKTP*": "Expenses:Shopping",
+                                                       "AMZN*Prime": "Expenses:Shopping"}})"),
+                            accounts, {}, remembered};
+    auto answer = local.suggest_one ({"AMZN Mktp US*2X3Y", "Prime"});
+    ASSERT_TRUE (answer);
+    EXPECT_EQ (answer->account, "Expenses:Shopping"); // two patterns, one account
+    EXPECT_DOUBLE_EQ (answer->certainty, 1.0);
+}
+
+TEST (LocalCategorizer, a_long_token_with_one_category_is_likely)
+{
+    RememberedEntries remembered;
+    LocalCategorizer local {{}, accounts,
+                            {{{"ELECTRIC CO ACH 00987654", "MARCH"}, "Expenses:Utilities:Electric"},
+                             {{"ELECTRIC CO ACH 00987654", "APRIL"}, "Expenses:Utilities:Electric"},
+                             {{"PAYMENT 5551234", ""}, "Liabilities:Credit Card"},
+                             {{"TRANSFER 5551234", ""}, "Assets:Checking"},
+                             {{"SHORT 123456", ""}, "Expenses:Dining"}},
+                            remembered};
+    auto answer = local.suggest_one ({"ELEC CO PMT 00987654", "MAY"});
+    ASSERT_TRUE (answer);
+    EXPECT_EQ (answer->account, "Expenses:Utilities:Electric");
+    EXPECT_DOUBLE_EQ (answer->certainty, 0.9);
+    EXPECT_NE (answer->reason.find ("00987654"), std::string::npos) << answer->reason;
+    EXPECT_FALSE (local.suggest_one ({"OTHER 5551234", ""})); // seen with two categories
+    EXPECT_FALSE (local.suggest_one ({"OTHER 123456", ""}));  // only 6 characters
+}
+
+TEST (LocalCategorizer, long_tokens_that_disagree_give_no_answer)
+{
+    RememberedEntries remembered;
+    LocalCategorizer local {{}, accounts,
+                            {{{"AAAAAAA1", ""}, "Expenses:Dining"}, {{"BBBBBBB2", ""}, "Expenses:Shopping"}},
+                            remembered};
+    EXPECT_FALSE (local.suggest_one ({"AAAAAAA1 BBBBBBB2", ""}));
+}
+
+TEST (LocalCategorizer, keywords_are_a_hint_below_the_threshold)
+{
+    RememberedEntries remembered;
+    LocalCategorizer local {settings (R"({"keywords": {"Expenses:Weekly Expenses": "Groceries"}})"),
+                            accounts, {}, remembered};
+    auto answer = local.suggest_one ({"HAPPY GROCERIES #9", ""});
+    ASSERT_TRUE (answer);
+    EXPECT_EQ (answer->account, "Expenses:Weekly Expenses");
+    EXPECT_DOUBLE_EQ (answer->certainty, 0.7);
+    EXPECT_LT (answer->certainty, local.threshold ());
+    EXPECT_EQ (remembered.size (), 0u); // only answers that reach the threshold are remembered
+}
+
+TEST (LocalCategorizer, stops_at_the_first_method_that_reaches_the_threshold)
+{
+    // The same entry (1.0) comes before the business name, which would say otherwise.
+    RememberedEntries remembered;
+    LocalCategorizer local {settings (R"({"businesses": {"Expenses:Dining": "Corner Shop"}})"),
+                            accounts, {{{"CORNER SHOP", ""}, "Expenses:Weekly Expenses"}}, remembered};
+    auto answer = local.suggest_one ({"Corner Shop", ""});
+    ASSERT_TRUE (answer);
+    EXPECT_EQ (answer->account, "Expenses:Weekly Expenses");
+
+    // With a threshold above 0.9, a long token isn't enough, and the keyword's 0.7 is lower.
+    RememberedEntries remembered2;
+    LocalCategorizer strict {settings (R"({"threshold": 0.95, "keywords": {"Expenses:Dining": "Diner"}})"),
+                             accounts, {{{"DINER 7654321", "X"}, "Expenses:Shopping"}}, remembered2};
+    answer = strict.suggest_one ({"DINER 7654321", "Y"});
+    ASSERT_TRUE (answer);
+    EXPECT_EQ (answer->account, "Expenses:Shopping");
+    EXPECT_DOUBLE_EQ (answer->certainty, 0.9);
+}
+
+TEST (LocalCategorizer, suggests_a_whole_list)
+{
+    RememberedEntries remembered;
+    LocalCategorizer local {settings (R"({"businesses": {"Expenses:Dining": "Joe's Diner"}})"),
+                            accounts, {}, remembered};
+    Categorizer& categorizer = local;
+    auto answers = categorizer.suggest ({{"JOE'S DINER", ""}, {"UNKNOWN", ""}});
+    ASSERT_EQ (answers.size (), 2u);
+    EXPECT_TRUE (answers[0]);
+    EXPECT_FALSE (answers[1]);
+}
+
+// Remembered entries
+
+TEST (LocalCategorizer, remembers_answers_that_reach_the_threshold)
+{
+    TempDir dir;
+    auto file = dir.path () / "remembered" / "book.json";
+    auto s = settings (R"({"patterns": {"MEGA*MART": "Expenses:Weekly Expenses"}})");
+    {
+        RememberedEntries remembered {file};
+        LocalCategorizer local {s, accounts, {}, remembered};
+        ASSERT_TRUE (local.suggest_one ({"MEGA MART 0042", "x.y"}));
+        EXPECT_EQ (remembered.size (), 1u);
+        remembered.save ();
+    }
+    ASSERT_TRUE (fs::exists (file));
+
+    // Next time, with the pattern gone from the settings... the settings changed, so it's forgotten.
+    {
+        RememberedEntries remembered {file};
+        EXPECT_EQ (remembered.size (), 1u);
+        LocalCategorizer local {settings ("{}"), accounts, {}, remembered};
+        EXPECT_EQ (remembered.size (), 0u);
+        EXPECT_FALSE (local.suggest_one ({"MEGA MART 0042", "x.y"}));
+    }
+
+    // With the same settings, it is answered from the list, with the first reason.
+    {
+        RememberedEntries remembered {file};
+        LocalCategorizer local {s, accounts, {}, remembered};
+        remembered.remember (strip ("ODD ENTRY"), {"Expenses:Gifts", 1.0, "earlier"});
+        auto answer = local.suggest_one ({"Odd  Entry", ""});
+        ASSERT_TRUE (answer);
+        EXPECT_EQ (answer->account, "Expenses:Gifts");
+        EXPECT_EQ (answer->reason, "earlier");
+    }
+}
+
+TEST (LocalCategorizer, the_remembered_list_comes_first)
+{
+    RememberedEntries remembered;
+    remembered.use_settings ("");
+    remembered.remember (strip ("CORNER SHOP"), {"Expenses:Dining", 1.0, "earlier"});
+    LocalCategorizer local {{}, accounts, {}, remembered};
+    // Remembered entries are checked before anything else.
+    EXPECT_EQ (local.suggest_one ({"CORNER SHOP", ""})->account, "Expenses:Dining");
+}
+
+TEST (LocalCategorizer, drops_remembered_entries_that_no_longer_fit)
+{
+    RememberedEntries remembered;
+    remembered.use_settings ("");
+    remembered.remember (strip ("CORNER SHOP"), {"Expenses:Dining", 1.0, "earlier"});
+    remembered.remember (strip ("OLD PLACE"), {"Expenses:Closed Account", 1.0, "earlier"});
+    remembered.remember (strip ("STILL GOOD"), {"Expenses:Shopping", 0.9, "earlier"});
+    // The user has since given CORNER SHOP another category in the register.
+    LocalCategorizer local {{}, accounts,
+                            {{{"CORNER SHOP", ""}, "Expenses:Weekly Expenses"},
+                             {{"STILL GOOD", ""}, "Expenses:Shopping"}},
+                            remembered};
+    EXPECT_EQ (remembered.size (), 1u);
+    EXPECT_EQ (local.suggest_one ({"CORNER SHOP", ""})->account, "Expenses:Weekly Expenses");
+}
+
+TEST (LocalCategorizer, the_users_choice_replaces_a_remembered_answer)
+{
+    RememberedEntries remembered;
+    LocalCategorizer local {settings (R"({"patterns": {"QUICK*STOP": "Expenses:Auto:Fuel"}})"),
+                            accounts, {}, remembered};
+    ASSERT_EQ (local.suggest_one ({"QUICK STOP 12", ""})->account, "Expenses:Auto:Fuel");
+    local.chosen ({"QUICK STOP 12", ""}, "Expenses:Weekly Expenses");
+    auto answer = local.suggest_one ({"QUICK STOP 12", ""});
+    EXPECT_EQ (answer->account, "Expenses:Weekly Expenses");
+    EXPECT_DOUBLE_EQ (answer->certainty, 1.0);
+
+    // A choice also counts for similar entries in the rest of the import.
+    local.chosen ({"NEW PLACE 7778889", ""}, "Expenses:Dining");
+    EXPECT_EQ (local.suggest_one ({"NEW PLACE 7778889", ""})->account, "Expenses:Dining");
+    EXPECT_EQ (local.suggest_one ({"OTHER TEXT 7778889", ""})->account, "Expenses:Dining");
+}
+
+TEST (LocalCategorizer, a_damaged_remembered_file_is_treated_as_empty)
+{
+    TempDir dir;
+    auto file = dir.path () / "book.json";
+    std::ofstream {file} << "{ not json";
+    RememberedEntries remembered {file};
+    EXPECT_EQ (remembered.size (), 0u);
+    remembered.save ();
+    EXPECT_NO_THROW (RememberedEntries {file});
+}

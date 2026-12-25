@@ -1,0 +1,45 @@
+# CMakeLists.txt for libgnucash/categorize
+# Added 2026-12-24 for gnucash-shunk-ext: suggesting categories for imported transactions.
+
+add_subdirectory(test)
+
+set(categorize_HEADERS
+  gnc-categorize.hpp
+  gnc-categorize-messages.hpp
+  gnc-categorize-settings.hpp
+  gnc-categorize-text.hpp
+  gnc-local-categorizer.hpp
+)
+
+set(categorize_SOURCES
+  gnc-categorize-settings.cpp
+  gnc-categorize-text.cpp
+  gnc-local-categorizer.cpp
+)
+
+add_library(gnc-categorize ${categorize_SOURCES} ${categorize_HEADERS})
+# JSON is read with Boost's property_tree, which needs only Boost's headers.
+target_link_libraries(gnc-categorize PkgConfig::GLIB2)
+if (LIBINTL_LIBRARY)
+  target_link_libraries(gnc-categorize ${LIBINTL_LIBRARY})
+endif()
+target_compile_definitions(gnc-categorize PRIVATE -DG_LOG_DOMAIN=\"gnc.categorize\")
+target_include_directories(gnc-categorize PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+  PRIVATE ${CMAKE_BINARY_DIR}/common ${LIBINTL_INCLUDE_PATH})
+set_source_files_properties (${categorize_SOURCES} PROPERTIES OBJECT_DEPENDS ${CONFIG_H})
+
+if (APPLE)
+  set_target_properties(gnc-categorize PROPERTIES INSTALL_NAME_DIR "${CMAKE_INSTALL_FULL_LIBDIR}")
+endif()
+
+if (COVERAGE)
+  add_coverage_target(gnc-categorize)
+endif()
+
+install(TARGETS gnc-categorize
+  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+set_local_dist(categorize_DIST_local CMakeLists.txt ${categorize_SOURCES} ${categorize_HEADERS})
+set(categorize_DIST ${categorize_DIST_local} ${test_categorize_DIST} PARENT_SCOPE)
