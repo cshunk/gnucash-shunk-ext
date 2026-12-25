@@ -3,6 +3,7 @@
  *
  *  Thu Sep 29 22:48:57 2005
  *  Copyright  2005  GnuCash team
+ *  Modified 2026-12-24 for gnucash-shunk-ext: leave a real data folder alone.
  ****************************************************************************/
 /*
  *  This program is free software; you can redistribute it and/or modify
@@ -126,11 +127,7 @@ main(int argc, char **argv)
     else
     {
         /* Set up a fake home directory to play with */
-#ifdef MAC_INTEGRATION
-        home_dir = test_get_userdatadir();
-#else
         home_dir = g_dir_make_tmp("gnucashXXXXXX", NULL);
-#endif
     }
     /* Run usr conf dir tests with a valid and writable fake homedir */
     g_setenv("HOME", home_dir, TRUE);
@@ -256,6 +253,16 @@ main(int argc, char **argv)
     /* Third run, with neither XDG_DATA_HOME nor GNC_DATA_HOME set */
     g_unsetenv("GNC_DATA_HOME");
     userdata_dir = test_get_userdatadir();
+#ifdef MAC_INTEGRATION
+    /* This is the user's real folder, whatever HOME says. If they use GnuCash, leave it alone. */
+    tmp_dir = g_build_filename(userdata_dir, path_package, (gchar *)NULL);
+    gboolean in_use = g_file_test(tmp_dir, G_FILE_TEST_EXISTS);
+    g_free (tmp_dir);
+    if (in_use)
+        printf("Skipping the default folder, because it is in use.\n");
+    else
+#endif
+    {
     gnc_filepath_init();
     for (i = 0; strs2[i].funcname != NULL; i++)
     {
@@ -316,6 +323,7 @@ main(int argc, char **argv)
     g_free (tmp_dir);
 #endif
 #endif
+    }
     g_free(userdata_dir);
 
     /* Fourth run, with GNC_DATA_HOME */

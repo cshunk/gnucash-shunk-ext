@@ -111,7 +111,7 @@ id_token (const std::string& sub, const std::string& email, const std::string& a
 
 /* What a browser does with an address: fetch it, and return the status. */
 long
-visit (const std::string& url)
+browse_to (const std::string& url)
 {
     std::unique_ptr<CURL, decltype (&curl_easy_cleanup)> curl {curl_easy_init (), curl_easy_cleanup};
     curl_easy_setopt (curl.get (), CURLOPT_URL, url.c_str ());
@@ -280,9 +280,9 @@ TEST_F (CloudGoogle, signs_in_when_the_browser_comes_back)
     auto sign_in = start ();
     auto browser = std::async (std::launch::async, [this]
     {
-        return std::vector<long> {visit (redirect + "/favicon.ico"),
-                                  visit (redirect + "/?state=wrong&code=the-code"),
-                                  visit (redirect + "/?state=" + state + "&code=the-code&scope=openid")};
+        return std::vector<long> {browse_to (redirect + "/favicon.ico"),
+                                  browse_to (redirect + "/?state=wrong&code=the-code"),
+                                  browse_to (redirect + "/?state=" + state + "&code=the-code&scope=openid")};
     });
     auto tokens = sign_in->finish (20s);
     EXPECT_EQ (browser.get (), (std::vector<long> {404, 400, 200}));
@@ -301,7 +301,7 @@ TEST_F (CloudGoogle, stops_when_declined_cancelled_or_too_slow)
     auto declined = start ();
     auto browser = std::async (std::launch::async, [this]
     {
-        return visit (redirect + "/?state=" + state + "&error=access_denied");
+        return browse_to (redirect + "/?state=" + state + "&error=access_denied");
     });
     auto [kind, message] = failure ([&] { declined->finish (20s); });
     EXPECT_EQ (kind, Kind::not_signed_in);

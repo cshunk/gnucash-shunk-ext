@@ -2,6 +2,7 @@
  * gnc-plugin-page-register-filter.cpp -- register page filter        *
  *                                                                    *
  * Copyright (C) 2026, Robert Fewell                                  *
+ * Modified 2026-12-24 for gnucash-shunk-ext: build on macOS.         *
  *                                                                    *
  * This program is free software; you can redistribute it and/or      *
  * modify it under the terms of the GNU General Public License as     *
@@ -1382,7 +1383,7 @@ gnc_ppr_filter_response_cb (GtkDialog* dialog,
     {
         auto response = gnc_ok_cancel_dialog (GTK_WINDOW(rfd->dialog),
                                               GTK_RESPONSE_CANCEL,
-                                              _("The Start date is after the End date.\n"
+                                              "%s", _("The Start date is after the End date.\n"
                                                 "Select Cancel to change dates.\n"));
         if (response == GTK_RESPONSE_CANCEL)
             return;
