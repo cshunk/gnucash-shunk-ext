@@ -1,5 +1,6 @@
 # CMakeLists.txt for gnucash/
 # Modified 2026-12-24 for gnucash-shunk-ext: gnucash-cli's --categorize check command.
+# Modified 2026-12-25: the Import Orders command.
 
 # Preparations for macro add_gschema_targets and gschemas.compiled target
 set(SCHEMADIR_BUILD ${DATADIR_BUILD}/glib-2.0/schemas)
@@ -69,6 +70,7 @@ set(gnucash_GRESOURCES
   ui/gnc-plugin-customer-import.ui
   ui/gnc-plugin-file-history.ui
   ui/gnc-plugin-log-replay.ui
+  ui/gnc-plugin-order-import.ui
   ui/gnc-plugin-register.ui
   ui/gnc-plugin-report-system.ui
   ui/gnc-plugin-page-account-tree.ui
@@ -113,7 +115,7 @@ target_link_libraries (gnucash
    gnc-ledger-core gnc-gnome gnc-gnome-utils gnc-app-utils
    gnc-engine gnc-module gnc-core-utils gnucash-guile
    gnc-qif-import gnc-csv-import gnc-csv-export gnc-log-replay
-   gnc-bi-import gnc-customer-import gnc-report
+   gnc-bi-import gnc-customer-import gnc-order-import gnc-report
    PkgConfig::GTK3 ${GUILE_LDFLAGS} PkgConfig::GLIB2
    ${Boost_LIBRARIES}
 )

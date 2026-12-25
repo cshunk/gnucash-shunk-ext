@@ -1,6 +1,8 @@
 /*
  * gnucash.cpp -- The program entry point for GnuCash
  *
+ * Modified 2026-12-25 for gnucash-shunk-ext: the Import Orders command.
+ *
  * Copyright (C) 2006 Chris Shoemaker <c.shoemaker@cox.net>
  *
  * This program is free software; you can redistribute it and/or
@@ -45,6 +47,7 @@
 #include <gnc-plugin-csv-export.h>
 #include <gnc-plugin-csv-import.h>
 #include <gnc-plugin-customer-import.h>
+#include <gnc-plugin-order-import.h>
 #include <gnc-plugin-file-history.h>
 #include <gnc-plugin-log-replay.h>
 #include <gnc-plugin-qif-import.h>
@@ -79,6 +82,7 @@ load_gnucash_plugins()
     gnc_plugin_csv_export_create_plugin ();
     gnc_plugin_csv_import_create_plugin();
     gnc_plugin_customer_import_create_plugin ();
+    gnc_plugin_order_import_create_plugin ();
     gnc_plugin_qif_import_create_plugin ();
     gnc_plugin_log_replay_create_plugin ();
 }
