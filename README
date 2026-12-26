@@ -1,4 +1,36 @@
 ############################################################
+   gnucash-shunk-ext: an unmaintained personal fork of GnuCash
+############################################################
+
+PLEASE READ THIS FIRST.
+
+This is NOT the official GnuCash. It is a personal fork, vibe-coded
+(written largely by an AI coding assistant, Claude, with one person
+directing it) purely for its owner's own use. It is not maintained
+for anyone else.
+
+You are welcome to use, copy and change the code, under GnuCash's
+license (the GNU GPL; see LICENSE). But treat it as alpha quality:
+  - It is completely unsupported. Issues and pull requests may never
+    be looked at.
+  - It may lose or damage data. Keep backups, and try it on a copy of
+    your books, never on the only one.
+  - It may change, break or disappear at any time, and it may never
+    follow official GnuCash updates.
+  - Don't report problems with it to the GnuCash project: they didn't
+    write it.
+
+For GnuCash itself, go to https://www.gnucash.org/.
+
+What this fork adds is listed in CHANGELOG-shunk-ext.md, with the
+details in doc/cloud-saving.md, doc/local-categorizer.md and
+doc/orders.md. It is based on GnuCash's "future" branch (the
+development of GnuCash 6). Files it changes are marked as modified,
+with the date, as the license asks.
+
+Modified 2026-12-26 for gnucash-shunk-ext: this notice.
+
+############################################################
           GnuCash README file.
 
 The current stable series is GnuCash 5.x.
