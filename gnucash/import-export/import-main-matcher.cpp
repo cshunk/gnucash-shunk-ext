@@ -14,7 +14,8 @@
  * the selected rows' payees.                                       *
  * Modified 2026-12-26: View Order for a row matched to an order;   *
  * the Additional Comments column sorts by how sure the suggested   *
- * category is; rules on words in an order item's name.             *
+ * category is; rules on words in an order item's name; Ask for     *
+ * Suggestions, beside Help, asks an outside program for categories.*
  *                                                                  *
  * This program is free software; you can redistribute it and/or    *
  * modify it under the terms of the GNU General Public License as   *
@@ -64,9 +65,11 @@
 #include "import-settings.h"
 #include "import-backend.h"
 #include "import-categorize.hpp"
+#include "import-ask.hpp"
 #include "gnc-account-sel.h"
 #include "gnc-categorize-rules.hpp"
 #include "dialog-categorizer-rules.hpp"
+#include "gnc-categorize-messages.hpp"
 #include "gnc-categorize-text.hpp"
 #include "gnc-gnome-utils.h"
 #include "import-account-matcher.h"
@@ -117,6 +120,13 @@ struct _main_matcher_info
 
     /* Suggests categories; null if the local categorizer is off. */
     ImportCategorizer *categorizer;
+
+    /* Asking an outside program for suggestions, in the window only (not the assistant). */
+    GtkWidget *ask_button;
+    GtkWidget *ask_status;
+    AskJob *ask_job;
+    bool asking;
+    std::vector<GNCImportTransInfo*> *asked;
 };
 
 enum downloaded_cols
@@ -223,6 +233,12 @@ gnc_gen_trans_list_delete (GNCImportMainMatcher *info)
 
     if (info == NULL)
         return;
+
+    // Stops the program, if it is still being asked; its answer is no longer wanted.
+    delete info->ask_job;
+    info->ask_job = nullptr;
+    delete info->asked;
+    info->asked = nullptr;
 
     GtkTreeModel *model = gtk_tree_view_get_model (info->view);
     GtkTreeIter iter;
@@ -2125,6 +2141,158 @@ show_matched_info_toggled_cb (GtkToggleButton *togglebutton,
     }
 }
 
+/* How long the program may take, in seconds. */
+#define ASK_SECONDS 300
+
+static void
+ask_set_status (GNCImportMainMatcher *info, const std::string& text)
+{
+    gtk_label_set_text (GTK_LABEL (info->ask_status), text.c_str ());
+}
+
+static void
+ask_finished (GNCImportMainMatcher *info, AskResult result)
+{
+    // Called from the job's end: it is destroyed after, by the next ask or the window's close.
+    info->asking = false;
+    gtk_button_set_label (GTK_BUTTON (info->ask_button), _("Ask for _Suggestions"));
+    if (result.stopped)
+        return ask_set_status (info, _("Stopped."));
+    if (!result.output)
+        return ask_set_status (info, result.problem);
+
+    auto book = gnc_get_current_book ();
+    auto answers = cat::read_answers (*result.output,
+                                      cat::AccountNames {cat::account_names (book), cat::account_separator ()});
+    if (!answers.problem.empty ())
+        return ask_set_status (info, answers.problem);
+
+    auto threshold = info->categorizer ? info->categorizer->threshold ()
+                                       : categorizer_settings (book).threshold;
+    auto& rows = *info->asked;
+    auto changed = use_answers (book, rows, answers, threshold);
+    for_each_row (info, [&](GtkTreeModel *model, GtkTreeIter *iter, GNCImportTransInfo *trans_info)
+    {
+        if (std::find (rows.begin (), rows.end (), trans_info) == rows.end ())
+            return;
+        if (auto dest = gnc_import_TransInfo_get_destacc (trans_info))
+            defer_bal_computation (info, dest);
+        refresh_model_row (info, model, iter, trans_info);
+    });
+
+    auto text = cat::message (ngettext ("Asked about %d row: %d answered, %d changed.",
+                                        "Asked about %d rows: %d answered, %d changed.", rows.size ()),
+                              static_cast<int> (rows.size ()), static_cast<int> (answers.answers.size ()),
+                              changed);
+    if (answers.ignored)
+        text += " " + cat::message (ngettext ("%d answer named no account of the book.",
+                                              "%d answers named no account of the book.", answers.ignored),
+                                    answers.ignored);
+    ask_set_status (info, text);
+}
+
+static void
+ask_clicked_cb (GtkButton *button, GNCImportMainMatcher *info)
+{
+    if (info->asking)
+    {
+        info->ask_job->stop ();
+        return;
+    }
+    delete info->ask_job;
+    info->ask_job = nullptr;
+
+    auto command = categorizer_program ();
+    if (command.empty ())
+        return ask_set_status (info, _("No program to ask is set, in Preferences > Import."));
+
+    auto book = gnc_get_current_book ();
+    auto threshold = info->categorizer ? info->categorizer->threshold ()
+                                       : categorizer_settings (book).threshold;
+
+    // The selected rows that may be asked about; with none selected, every row worth asking about.
+    std::vector<GNCImportTransInfo*> rows;
+    auto model = gtk_tree_view_get_model (info->view);
+    for (const auto& ref : get_treeview_selection_refs (info->view, model))
+    {
+        auto path = gtk_tree_row_reference_get_path (ref.get ());
+        GtkTreeIter iter;
+        bool top = gtk_tree_path_get_depth (path) == 1 && gtk_tree_model_get_iter (model, &iter, path);
+        gtk_tree_path_free (path);
+        if (!top)
+            continue;
+        GNCImportTransInfo *trans_info;
+        gtk_tree_model_get (model, &iter, DOWNLOADED_COL_DATA, &trans_info, -1);
+        if (trans_info && may_ask (trans_info))
+            rows.push_back (trans_info);
+    }
+    bool selected = !rows.empty ();
+    if (!selected)
+        for_each_row (info, [&](GtkTreeModel*, GtkTreeIter*, GNCImportTransInfo *trans_info)
+        {
+            if (worth_asking (trans_info, threshold))
+                rows.push_back (trans_info);
+        });
+    if (rows.empty ())
+        return ask_set_status (info, _("No new rows need a category."));
+
+    std::string prompt;
+    try
+    {
+        prompt = cat::ask_prompt (ask_request (book, rows, info->categorizer));
+    }
+    catch (const std::exception& error)
+    {
+        return ask_set_status (info, error.what ());
+    }
+
+    if (!info->asked)
+        info->asked = new std::vector<GNCImportTransInfo*>;
+    *info->asked = rows;
+    ask_set_status (info, cat::message (selected
+                                        ? ngettext ("Asking about %d selected row…",
+                                                    "Asking about %d selected rows…", rows.size ())
+                                        : ngettext ("Asking about %d row…", "Asking about %d rows…",
+                                                    rows.size ()),
+                                        static_cast<int> (rows.size ())));
+    gtk_button_set_label (button, _("Stop _Asking"));
+    info->asking = true;
+    info->ask_job = new AskJob (command, prompt, ASK_SECONDS,
+                                [info](AskResult result) { ask_finished (info, std::move (result)); });
+}
+
+/* Adds Ask for Suggestions and its status line beside Help, shown only when a program is set. */
+static void
+ask_setup (GNCImportMainMatcher *info, GtkWidget *action_area)
+{
+    info->ask_button = gtk_button_new_with_mnemonic (_("Ask for _Suggestions"));
+    gtk_widget_set_tooltip_text (info->ask_button,
+                                 _("Ask the program set in Preferences > Import to suggest categories: for "
+                                   "the selected rows, or with none selected, for every new row without "
+                                   "a sure category. A category you chose is never changed."));
+    g_signal_connect (info->ask_button, "clicked", G_CALLBACK (ask_clicked_cb), info);
+    info->ask_status = gtk_label_new (nullptr);
+    gtk_label_set_ellipsize (GTK_LABEL (info->ask_status), PANGO_ELLIPSIZE_END);
+    gtk_label_set_xalign (GTK_LABEL (info->ask_status), 0);
+
+    for (auto widget : {info->ask_button, info->ask_status})
+    {
+        gtk_container_add (GTK_CONTAINER (action_area), widget);
+        gtk_button_box_set_child_secondary (GTK_BUTTON_BOX (action_area), widget, true);
+        gtk_button_box_set_child_non_homogeneous (GTK_BUTTON_BOX (action_area), widget, true);
+        // Shown with the window only when a program is set.
+        gtk_widget_set_no_show_all (widget, true);
+        gtk_widget_set_visible (widget, !categorizer_program ().empty ());
+    }
+    gtk_widget_set_has_tooltip (info->ask_status, true);
+    g_signal_connect (info->ask_status, "notify::label",
+                      G_CALLBACK (+[](GtkLabel *label, GParamSpec*, gpointer)
+                                  {
+                                      // The whole text, when the label is too narrow for it.
+                                      gtk_widget_set_tooltip_text (GTK_WIDGET (label), gtk_label_get_text (label));
+                                  }), nullptr);
+}
+
 static void
 gnc_gen_trans_common_setup (GNCImportMainMatcher *info,
                             GtkWidget *parent,
@@ -2218,9 +2386,14 @@ gnc_gen_trans_list_new (GtkWidget *parent,
     gtk_widget_set_name (GTK_WIDGET(box), "gnc-id-import-transaction-content");
     gnc_widget_style_context_add_class (GTK_WIDGET(info->main_widget), "gnc-class-imports");
 
+    // The dialog keeps its buttons after the builder is gone.
+    GtkWidget *action_area = GTK_WIDGET(gtk_builder_get_object (builder, "dialog-action_area10"));
+
     /* setup the common parts */
     gnc_gen_trans_common_setup (info, parent, builder, heading,
                                 all_from_same_account, match_date_hardlimit);
+
+    ask_setup (info, action_area);
 
     if (parent)
         gtk_window_set_transient_for (GTK_WINDOW(info->main_widget), GTK_WINDOW(parent));

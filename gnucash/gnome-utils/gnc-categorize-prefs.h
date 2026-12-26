@@ -17,6 +17,8 @@
  * You should have received a copy of the GNU General Public License*
  * along with this program; if not, see                             *
  * <https://www.gnu.org/licenses/>                                  *
+ *                                                                  *
+ * Modified 2026-12-26: the program to ask for suggestions.         *
 \********************************************************************/
 
 #ifndef GNC_CATEGORIZE_PREFS_H
@@ -31,6 +33,8 @@ extern "C" {
 /** The preferences group and key that hold the settings file's path. */
 #define GNC_PREFS_GROUP_CATEGORIZE "dialogs.import.generic"
 #define GNC_PREF_CATEGORIZER_SETTINGS "categorizer-settings"
+/** The command line of the program to ask for suggestions; empty for none. */
+#define GNC_PREF_CATEGORIZER_PROGRAM "categorizer-program"
 
 /** The Browse button beside the path: chooses the file and puts its path in the entry beside the
  *  button, which saves it. Found by name from dialog-preferences.glade. */

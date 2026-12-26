@@ -21,7 +21,7 @@
  * Modified 2026-12-25: suggestions from imported orders; the web    *
  * search setting.                                                  *
  * Modified 2026-12-26: the order a transaction was matched to;     *
- * rules on the items of imported orders.                           *
+ * rules on the items of imported orders; asking an outside program.*
 \********************************************************************/
 
 #ifndef IMPORT_CATEGORIZE_HPP
@@ -36,6 +36,7 @@
 #include <gtk/gtk.h>
 
 #include "Account.h"
+#include "gnc-categorize-ask.hpp"
 #include "gnc-categorize-book.hpp"
 #include "gnc-categorize-settings.hpp"
 #include "gnc-local-categorizer.hpp"
@@ -96,6 +97,8 @@ public:
     /** Whether a business-name rule with this text would apply to the transaction. */
     static bool rule_applies (const std::string& name, GNCImportTransInfo* info);
 
+    const gnc::categorize::Settings& settings () const { return m_settings; }
+
     /** At or above this certainty a suggestion is used as it is; below it, it is doubtful. */
     double threshold () const { return m_settings.threshold; }
 
@@ -136,5 +139,29 @@ private:
     /** The suggestion of the transaction's order, if it was matched to one. */
     bool suggest_from_order (GNCImportTransInfo* info, Account* account);
 };
+
+/* Asking an outside program for suggestions (see gnc-categorize-ask.hpp). The categorizer may be
+ * null, when the local categorizer is turned off; the request then lacks keywords and orders. */
+
+/** The command line chosen in Preferences; empty if none. */
+std::string categorizer_program ();
+
+/** Whether a new transaction is worth asking about when no rows are selected: it is added, not
+ *  balanced, its category wasn't chosen by the user, and it has no suggestion this sure (an account
+ *  GnuCash's own matching chose counts as none). */
+bool worth_asking (GNCImportTransInfo* info, double threshold);
+
+/** Whether the program may be asked about a row at all: added, and not chosen by the user. */
+bool may_ask (GNCImportTransInfo* info);
+
+/** The request for these rows, numbered from 1 in the order given. */
+gnc::categorize::AskRequest ask_request (QofBook* book, const std::vector<GNCImportTransInfo*>& rows,
+                                         const ImportCategorizer* categorizer);
+
+/** Uses the program's answers: one that reaches the threshold replaces the row's category; a lower
+ *  one is used if the row has none, one GnuCash's own matching chose, or a less sure suggestion. A
+ *  category the user chose is never changed. Returns how many rows were changed. */
+int use_answers (QofBook* book, const std::vector<GNCImportTransInfo*>& rows,
+                 const gnc::categorize::AskAnswers& answers, double threshold);
 
 #endif

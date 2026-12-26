@@ -19,6 +19,10 @@ version 5.90. It has no releases: each entry is dated by when it was committed.
   `orders.items`.
 - **A progress window while orders import.** Importing a year of orders takes a while; a small window
   now shows each step.
+- **Ask for Suggestions.** A button beside *Help* in the import window asks a program you choose in
+  Preferences (such as a local language model or an AI assistant's command-line tool) to suggest
+  categories for the rows still lacking a sure one. It runs in the background and can be stopped. What
+  is sent and what the program must answer are in `doc/local-categorizer.md`.
 
 ### Changed
 - In the import window, sorting by *Additional Comments* sorts by how sure each suggested category is,

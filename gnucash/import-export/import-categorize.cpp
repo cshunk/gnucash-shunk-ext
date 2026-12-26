@@ -20,7 +20,7 @@
  *                                                                  *
  * Modified 2026-12-25: suggestions from imported orders.           *
  * Modified 2026-12-26: the window that shows an order; rules on    *
- * the items of imported orders.                                    *
+ * the items of imported orders; asking an outside program.         *
 \********************************************************************/
 
 #include <config.h>
@@ -33,8 +33,13 @@
 
 #include <glib.h>
 
+#include <ctime>
+#include <glib/gi18n.h>
+
 #include "gnc-categorize-book.hpp"
+#include "gnc-categorize-messages.hpp"
 #include "gnc-categorize-text.hpp"
+#include "gnc-date.h"
 #include "gnc-categorize-prefs.h"
 #include "gnc-prefs.h"
 
@@ -363,4 +368,156 @@ ImportCategorizer::rule_applies (const std::string& name, GNCImportTransInfo* in
         return false;
     auto entry = cat::entry_of (gnc_import_TransInfo_get_fsplit (info));
     return cat::has_words (cat::tokens (cat::entry_text (entry)), wanted);
+}
+
+std::string
+categorizer_program ()
+{
+    auto text = gnc_prefs_get_string (GNC_PREFS_GROUP_CATEGORIZE, GNC_PREF_CATEGORIZER_PROGRAM);
+    std::string command {text ? text : ""};
+    g_free (text);
+    auto start = command.find_first_not_of (" \t\r\n");
+    if (start == std::string::npos)
+        return {};
+    return command.substr (start, command.find_last_not_of (" \t\r\n") + 1 - start);
+}
+
+bool
+may_ask (GNCImportTransInfo* info)
+{
+    return gnc_import_TransInfo_get_action (info) == GNCImport_ADD &&
+        !gnc_import_TransInfo_get_destacc_selected_manually (info) &&
+        !gnc_import_TransInfo_is_balanced (info);
+}
+
+bool
+worth_asking (GNCImportTransInfo* info, double threshold)
+{
+    if (!may_ask (info))
+        return false;
+    if (!gnc_import_TransInfo_get_destacc (info))
+        return true;
+    double certainty = 0;
+    // An account GnuCash chose by its own matching has no certainty, and is often wrong.
+    if (!gnc_import_TransInfo_get_destacc_suggested (info, &certainty, nullptr))
+        return true;
+    return certainty < threshold;
+}
+
+namespace
+{
+
+std::string
+date_text (time64 time)
+{
+    char buffer[MAX_DATE_LENGTH + 1] = {};
+    auto tm = gnc_localtime (&time);
+    if (tm)
+    {
+        std::strftime (buffer, sizeof buffer, "%Y-%m-%d", tm);
+        gnc_tm_free (tm);
+    }
+    return buffer;
+}
+
+std::string
+amount_text (gnc_numeric amount)
+{
+    char buffer[64];
+    g_ascii_formatd (buffer, sizeof buffer, "%.2f", gnc_numeric_to_double (amount));
+    return buffer;
+}
+
+} // namespace
+
+cat::AskRequest
+ask_request (QofBook* book, const std::vector<GNCImportTransInfo*>& rows,
+             const ImportCategorizer* categorizer)
+{
+    cat::AskRequest request;
+    auto root = gnc_book_get_root_account (book);
+    std::map<std::string, std::vector<std::string>> keywords;
+    if (categorizer)
+        for (auto& rule : categorizer->settings ().keywords)
+            keywords[rule.account].push_back (rule.text);
+
+    auto descendants = gnc_account_get_descendants_sorted (root);
+    for (auto node = descendants; node; node = node->next)
+    {
+        auto account = static_cast<Account*> (node->data);
+        if (xaccAccountGetPlaceholder (account) || xaccAccountIsHidden (account))
+            continue;
+        auto name = full_name (account);
+        cat::AskAccount asked {name, xaccAccountTypeEnumAsString (xaccAccountGetType (account)), {}};
+        if (auto it = keywords.find (name); it != keywords.end ())
+            asked.keywords = it->second;
+        request.accounts.push_back (std::move (asked));
+    }
+    g_list_free (descendants);
+
+    std::map<Account*, std::vector<cat::PastTransaction>> past;
+    int number = 0;
+    for (auto info : rows)
+    {
+        auto split = gnc_import_TransInfo_get_fsplit (info);
+        auto trans = xaccSplitGetParent (split);
+        auto account = xaccSplitGetAccount (split);
+        auto entry = cat::entry_of (split);
+        cat::AskRow row;
+        row.row = ++number;
+        row.date = date_text (xaccTransGetDate (trans));
+        row.amount = amount_text (xaccSplitGetAmount (split));
+        row.description = entry.description;
+        row.memo = entry.memo;
+        row.imported_into = full_name (account);
+        if (auto dest = gnc_import_TransInfo_get_destacc (info))
+        {
+            row.guess = full_name (dest);
+            double certainty = 0;
+            row.guess_certainty = gnc_import_TransInfo_get_destacc_suggested (info, &certainty, nullptr)
+                ? certainty : -1;
+        }
+        if (categorizer)
+            row.order_items = categorizer->order_item_names (info);
+        auto it = past.find (account);
+        if (it == past.end ())
+            it = past.emplace (account, cat::past_transactions (book, account)).first;
+        row.examples = cat::similar_past (it->second, entry, 8);
+        request.rows.push_back (std::move (row));
+    }
+    return request;
+}
+
+int
+use_answers (QofBook* book, const std::vector<GNCImportTransInfo*>& rows,
+             const cat::AskAnswers& answers, double threshold)
+{
+    auto root = gnc_book_get_root_account (book);
+    int changed = 0;
+    for (auto& answer : answers.answers)
+    {
+        if (answer.row < 1 || answer.row > static_cast<int> (rows.size ()))
+            continue;
+        auto info = rows[answer.row - 1];
+        // The user may have chosen a category, or changed the row, while the program was thinking.
+        if (!may_ask (info))
+            continue;
+        auto dest = gnc_account_lookup_by_full_name (root, answer.account.c_str ());
+        auto account = xaccSplitGetAccount (gnc_import_TransInfo_get_fsplit (info));
+        if (!dest || dest == account || xaccAccountGetPlaceholder (dest))
+            continue;
+        auto current = gnc_import_TransInfo_get_destacc (info);
+        double current_certainty = 0;
+        bool suggested = gnc_import_TransInfo_get_destacc_suggested (info, &current_certainty, nullptr);
+        // GnuCash's own pick, without a certainty, gives way to any answer.
+        bool use = answer.certainty >= threshold || !current || !suggested ||
+            answer.certainty > current_certainty;
+        if (!use)
+            continue;
+        auto reason = cat::message (_("Asked: %s"), answer.reason.empty () ? _("no reason given")
+                                                                           : answer.reason.c_str ());
+        gnc_import_TransInfo_set_suggested_destacc (info, dest, answer.certainty, reason.c_str ());
+        ++changed;
+    }
+    return changed;
 }

@@ -1,7 +1,8 @@
 # The local categorizer's settings file
 
 *gnucash-shunk-ext, 2026-12-24; updated 2026-12-26.* The local categorizer suggests categories for
-imported transactions on your own computer, without asking an online service. Turn it on in
+imported transactions on your own computer, without asking an online service (unless you choose a
+program to ask, see *Asking another program*). Turn it on in
 **Edit > Preferences > Import** (*Suggest categories with the local categorizer*), and choose your
 settings file there too (*Local categorizer settings file*). You can also measure how well it would do
 with `gnucash-cli` (see the end of this page).
@@ -78,6 +79,52 @@ else after the window was opened, nothing is overwritten: close the window and o
 
 Rules saved from the import window are used for suggestions from then on; the suggestions already
 shown stay as they were.
+
+### Asking another program
+
+For the rows the local categorizer can't settle, the import window can ask another program on your
+computer, such as a local language model or an AI assistant's command-line tool. Set its command line
+in **Edit > Preferences > Import** (*Program to ask for suggestions*); an **Ask for Suggestions** button
+then appears beside **Help**, at the lower left of the import window. It works whether or not the local
+categorizer is turned on, but gives the program more to go on when it is (your keywords, and the items
+of matched orders).
+
+It asks about the selected rows; with none selected, about every new row that has no category, only
+one GnuCash's own matching chose, or a suggestion below the threshold. Rows whose category you chose
+yourself are never asked about or changed. While the program works, the window stays usable, the
+button reads **Stop Asking**, and a line beside it says what is happening. The program is stopped after
+five minutes, or when the window closes.
+
+**What the program is sent**, on its standard input: instructions, then JSON with the names and types
+of your accounts (and their keywords), and for each row asked about its date, amount, description and
+memo, the account it was imported into, the category already guessed and how sure, the names of a
+matched order's items, and up to eight similar past transactions with their categories. Words that may
+be account or card numbers (with four digits or more, or masked such as `XX12`) are left out of every
+text. Balances are never sent. If the program sends this on, for example to an online AI service, it
+leaves your computer. The program runs in a new, empty temporary folder.
+
+**What it must answer**, on its standard output: a JSON object of this form, which may be surrounded by
+other text or in a code block:
+
+```json
+{"suggestions": [{"row": 1, "account": "Expenses:Groceries", "certainty": 0.8,
+                  "reason": "Same store as earlier grocery purchases"}]}
+```
+
+`row` is the row's number in the request, `account` a full account name (or an account's own name, if
+no other account has it), `certainty` from 0 to 1 (a percentage such as `85` or `"85%"` is read as one),
+and `reason` a few words. An object whose `result` holds such text as a string, as some command-line
+tools write with a JSON output option, is read too. A program that exits with an error, or answers
+nothing readable, changes nothing, and the status line says why.
+
+An answer at or above the threshold replaces the row's category. A lower one is used if the row has no
+category, only one GnuCash's own matching chose, or a less sure suggestion. Its reason in *Additional
+Comments* starts with "Asked:".
+
+On Windows, the command line is split into words at spaces, and double quotes group words, so a path
+with backslashes is written as it is. A `.cmd` or `.bat` program is started through `cmd /c`, for
+example `cmd /c C:\Tools\my-categorizer.cmd --fast`. Elsewhere, the shell's quoting rules apply. To try
+a program, a script that prints `{"suggestions": []}` makes the window say it asked and nothing changed.
 
 A transaction's *category* is the account on its other side, such as `Expenses:Groceries`.
 

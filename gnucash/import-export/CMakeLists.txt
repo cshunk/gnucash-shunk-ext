@@ -1,6 +1,7 @@
 # CMakeLists.txt for gnucash/import-export
 # Modified 2026-12-25 for gnucash-shunk-ext: the local categorizer in the import window; importing
 # orders; the Categorizer Rules window.
+# Modified 2026-12-26: asking an outside program for suggestions.
 
 add_subdirectory(test)
 
@@ -20,6 +21,7 @@ set (generic_import_SOURCES
   dialog-categorizer-rules.cpp
   gnc-plugin-categorizer-rules.cpp
   import-account-matcher.cpp
+  import-ask.cpp
   import-commodity-matcher.cpp
   import-backend.cpp
   import-categorize.cpp
@@ -42,6 +44,7 @@ set (generic_import_noinst_HEADERS
   dialog-categorizer-rules.hpp
   gnc-plugin-categorizer-rules.h
   import-account-matcher.h
+  import-ask.hpp
   import-backend.h
   import-categorize.hpp
   import-commodity-matcher.h

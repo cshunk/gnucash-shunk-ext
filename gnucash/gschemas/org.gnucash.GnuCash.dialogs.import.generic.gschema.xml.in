@@ -1,5 +1,6 @@
 <!-- Modified 2026-12-24 for gnucash-shunk-ext: the categorizer-settings key.
-     Modified 2026-12-25: the use-local-categorizer key. -->
+     Modified 2026-12-25: the use-local-categorizer key.
+     Modified 2026-12-26: the categorizer-program key. -->
 <schemalist gettext-domain="@PROJECT_NAME@">
   <schema id="org.gnucash.GnuCash.dialogs.import.generic" path="/org/gnucash/GnuCash/dialogs/import/generic/">
     <key name="enable-skip" type="b">
@@ -26,6 +27,11 @@
       <default>''</default>
       <summary>The local categorizer's settings file</summary>
       <description>The path of a JSON file with rules for suggesting categories for imported transactions: keywords, business names and patterns for accounts. Empty for none.</description>
+    </key>
+    <key name="categorizer-program" type="s">
+      <default>''</default>
+      <summary>The program to ask for suggestions</summary>
+      <description>A command line. In the import window, Ask for Suggestions sends it a request for categories on its standard input and reads the suggestions from its standard output. Empty for none.</description>
     </key>
     <key name="match-threshold" type="d">
       <default>1.0</default>
