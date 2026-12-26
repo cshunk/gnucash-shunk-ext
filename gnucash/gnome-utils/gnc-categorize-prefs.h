@@ -18,7 +18,8 @@
  * along with this program; if not, see                             *
  * <https://www.gnu.org/licenses/>                                  *
  *                                                                  *
- * Modified 2026-12-26: the program to ask for suggestions.         *
+ * Modified 2026-12-26: the program to ask for suggestions; ignoring *
+ * GnuCash's own guesses.                                           *
 \********************************************************************/
 
 #ifndef GNC_CATEGORIZE_PREFS_H
@@ -35,6 +36,8 @@ extern "C" {
 #define GNC_PREF_CATEGORIZER_SETTINGS "categorizer-settings"
 /** The command line of the program to ask for suggestions; empty for none. */
 #define GNC_PREF_CATEGORIZER_PROGRAM "categorizer-program"
+/** Whether to leave out the categories GnuCash's own matching guesses for imported transactions. */
+#define GNC_PREF_IGNORE_GNUCASH_GUESSES "ignore-gnucash-guesses"
 
 /** The Browse button beside the path: chooses the file and puts its path in the entry beside the
  *  button, which saves it. Found by name from dialog-preferences.glade. */

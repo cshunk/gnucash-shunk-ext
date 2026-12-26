@@ -80,6 +80,16 @@ else after the window was opened, nothing is overwritten: close the window and o
 Rules saved from the import window are used for suggestions from then on; the suggestions already
 shown stay as they were.
 
+### Ignoring GnuCash's own guesses
+
+GnuCash guesses an account for some new transactions by itself (shown as *auto* in the import
+window), from words of earlier imports. A sure suggestion of the local categorizer replaces such a
+guess, but a doubtful one doesn't. Tick **Ignore GnuCash's own guesses of categories** in **Edit >
+Preferences > Import** to leave GnuCash's guesses out: a doubtful suggestion is then used, and a row
+the local categorizer has nothing for is left without a category, for you or for *Ask for
+Suggestions*. The accounts you choose are still remembered for GnuCash's matching. Unticking *Use
+Bayesian matching* instead keeps GnuCash's guesses but makes them rarer.
+
 ### Asking another program
 
 For the rows the local categorizer can't settle, the import window can ask another program on your

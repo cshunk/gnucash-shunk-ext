@@ -15,7 +15,8 @@
  * Modified 2026-12-26: View Order for a row matched to an order;   *
  * the Additional Comments column sorts by how sure the suggested   *
  * category is; rules on words in an order item's name; Ask for     *
- * Suggestions, beside Help, asks an outside program for categories.*
+ * Suggestions, beside Help, asks an outside program for categories;*
+ * GnuCash's own guesses can be ignored.                            *
  *                                                                  *
  * This program is free software; you can redistribute it and/or    *
  * modify it under the terms of the GNU General Public License as   *
@@ -3065,6 +3066,8 @@ perform_matching (GNCImportMainMatcher *gui, GHashTable *account_hash)
     {
         auto txn_info = static_cast<GNCImportTransInfo*>(imported_txn->data);
 
+        // Without GnuCash's own guess, a doubtful suggestion of the local categorizer is used.
+        drop_gnucash_guess (txn_info);
         if (gui->categorizer)
             gui->categorizer->suggest (txn_info);
 

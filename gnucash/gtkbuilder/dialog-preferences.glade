@@ -2,7 +2,7 @@
 <!-- Generated with glade 3.38.2 -->
 <!-- Modified 2026-12-24 for gnucash-shunk-ext: the local categorizer's settings file, on the Import page.
      Modified 2026-12-25: the checkbox that turns the local categorizer on.
-     Modified 2026-12-26: the program to ask for suggestions. -->
+     Modified 2026-12-26: the program to ask for suggestions; ignoring GnuCash's own guesses. -->
 <interface>
   <requires lib="gtk+" version="3.22"/>
   <object class="GtkAdjustment" id="atm_fee_adj">
@@ -2624,6 +2624,25 @@ many months before the current month</property>
                   <packing>
                     <property name="left-attach">0</property>
                     <property name="top-attach">14</property>
+                    <property name="width">2</property>
+                  </packing>
+                </child>
+                <child>
+                  <object class="GtkCheckButton" id="pref/dialogs.import.generic/ignore-gnucash-guesses">
+                    <property name="label" translatable="yes" comments="Preferences-&gt;Import">_Ignore GnuCash's own guesses of categories</property>
+                    <property name="visible">True</property>
+                    <property name="can-focus">True</property>
+                    <property name="receives-default">False</property>
+                    <property name="has-tooltip">True</property>
+                    <property name="tooltip-text" translatable="yes">When importing, leave out the account GnuCash's own matching guesses for a new transaction (shown as "auto"), so that the row is left for the local categorizer, the program asked for suggestions, or you. A doubtful suggestion of the local categorizer is then used instead of GnuCash's guess.</property>
+                    <property name="halign">start</property>
+                    <property name="margin-top">12</property>
+                    <property name="use-underline">True</property>
+                    <property name="draw-indicator">True</property>
+                  </object>
+                  <packing>
+                    <property name="left-attach">0</property>
+                    <property name="top-attach">15</property>
                     <property name="width">2</property>
                   </packing>
                 </child>

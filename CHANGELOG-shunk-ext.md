@@ -23,6 +23,9 @@ version 5.90. It has no releases: each entry is dated by when it was committed.
   Preferences (such as a local language model or an AI assistant's command-line tool) to suggest
   categories for the rows still lacking a sure one. It runs in the background and can be stopped. What
   is sent and what the program must answer are in `doc/local-categorizer.md`.
+- **Ignore GnuCash's own guesses.** A Preferences option leaves out the accounts GnuCash's own
+  matching guesses in the import window, so a doubtful local suggestion is used instead, and a row
+  with no suggestion is left for you or for *Ask for Suggestions*.
 
 ### Changed
 - In the import window, sorting by *Additional Comments* sorts by how sure each suggested category is,

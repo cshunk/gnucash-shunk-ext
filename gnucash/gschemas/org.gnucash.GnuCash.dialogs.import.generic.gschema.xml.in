@@ -1,6 +1,6 @@
 <!-- Modified 2026-12-24 for gnucash-shunk-ext: the categorizer-settings key.
      Modified 2026-12-25: the use-local-categorizer key.
-     Modified 2026-12-26: the categorizer-program key. -->
+     Modified 2026-12-26: the categorizer-program and ignore-gnucash-guesses keys. -->
 <schemalist gettext-domain="@PROJECT_NAME@">
   <schema id="org.gnucash.GnuCash.dialogs.import.generic" path="/org/gnucash/GnuCash/dialogs/import/generic/">
     <key name="enable-skip" type="b">
@@ -27,6 +27,11 @@
       <default>''</default>
       <summary>The local categorizer's settings file</summary>
       <description>The path of a JSON file with rules for suggesting categories for imported transactions: keywords, business names and patterns for accounts. Empty for none.</description>
+    </key>
+    <key name="ignore-gnucash-guesses" type="b">
+      <default>false</default>
+      <summary>Ignore GnuCash's own guesses of categories</summary>
+      <description>When importing, leave out the account GnuCash's own matching guesses for a new transaction, so that the row is left for the local categorizer, the program asked for suggestions, or the user. Accounts the user chooses are still remembered.</description>
     </key>
     <key name="categorizer-program" type="s">
       <default>''</default>

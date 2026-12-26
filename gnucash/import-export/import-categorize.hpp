@@ -21,7 +21,8 @@
  * Modified 2026-12-25: suggestions from imported orders; the web    *
  * search setting.                                                  *
  * Modified 2026-12-26: the order a transaction was matched to;     *
- * rules on the items of imported orders; asking an outside program.*
+ * rules on the items of imported orders; asking an outside program;*
+ * ignoring GnuCash's own guesses.                                  *
 \********************************************************************/
 
 #ifndef IMPORT_CATEGORIZE_HPP
@@ -139,6 +140,11 @@ private:
     /** The suggestion of the transaction's order, if it was matched to one. */
     bool suggest_from_order (GNCImportTransInfo* info, Account* account);
 };
+
+/** Leaves out the account GnuCash's own matching guessed for a new transaction, if Preferences say
+ *  to ignore those guesses: one neither chosen by the user nor suggested by a categorizer, on a
+ *  transaction that isn't balanced already. Returns whether it was left out. */
+bool drop_gnucash_guess (GNCImportTransInfo* info);
 
 /* Asking an outside program for suggestions (see gnc-categorize-ask.hpp). The categorizer may be
  * null, when the local categorizer is turned off; the request then lacks keywords and orders. */

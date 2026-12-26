@@ -20,7 +20,8 @@
  *                                                                  *
  * Modified 2026-12-25: suggestions from imported orders.           *
  * Modified 2026-12-26: the window that shows an order; rules on    *
- * the items of imported orders; asking an outside program.         *
+ * the items of imported orders; asking an outside program;         *
+ * ignoring GnuCash's own guesses.                                  *
 \********************************************************************/
 
 #include <config.h>
@@ -368,6 +369,19 @@ ImportCategorizer::rule_applies (const std::string& name, GNCImportTransInfo* in
         return false;
     auto entry = cat::entry_of (gnc_import_TransInfo_get_fsplit (info));
     return cat::has_words (cat::tokens (cat::entry_text (entry)), wanted);
+}
+
+bool
+drop_gnucash_guess (GNCImportTransInfo* info)
+{
+    if (!gnc_prefs_get_bool (GNC_PREFS_GROUP_CATEGORIZE, GNC_PREF_IGNORE_GNUCASH_GUESSES) ||
+        !gnc_import_TransInfo_get_destacc (info) ||
+        gnc_import_TransInfo_get_destacc_selected_manually (info) ||
+        gnc_import_TransInfo_get_destacc_suggested (info, nullptr, nullptr) ||
+        gnc_import_TransInfo_is_balanced (info))
+        return false;
+    gnc_import_TransInfo_set_destacc (info, nullptr, false);
+    return true;
 }
 
 std::string
