@@ -375,6 +375,54 @@ TEST_F (OrderLinks, an_item_learns_from_amazons_category_and_its_parents)
     EXPECT_DOUBLE_EQ (guess->certainty, 0.6);
 }
 
+TEST_F (OrderLinks, an_orders_details_are_all_it_keeps)
+{
+    auto trans = charge ("AMZN Mktp US", 3000, day (7), m_home);
+    link ();
+    auto d = order_details (order ("000-0000002-0000002"));
+    EXPECT_EQ (d.seller, "Amazon");
+    EXPECT_EQ (d.id, "000-0000002-0000002");
+    EXPECT_EQ (d.url, "https://example.com/o/2");
+    EXPECT_EQ (d.total, 4000);
+    EXPECT_EQ (d.tax, 200);
+    EXPECT_EQ (d.refund, 1200);
+    EXPECT_TRUE (d.from_orders_table);
+    EXPECT_FALSE (d.from_items_table);
+    ASSERT_EQ (d.payments.size (), 2u);
+    ASSERT_EQ (d.items.size (), 1u);
+    EXPECT_EQ (d.items[0].name, "Lamp");
+    EXPECT_EQ (d.items[0].account, m_home);
+    ASSERT_EQ (d.charges.size (), 1u);
+    EXPECT_EQ (d.charges[0].trans, trans);
+    EXPECT_EQ (d.charges[0].payment, 1);
+    EXPECT_EQ (d.charges[0].amount, 3000);
+    ASSERT_TRUE (d.charges[0].split);
+    EXPECT_EQ (xaccSplitGetAccount (d.charges[0].split), m_card);
+}
+
+TEST_F (OrderLinks, imported_orders_are_listed_newest_first)
+{
+    auto orders = imported_orders (m_book);
+    ASSERT_EQ (orders.size (), 3u);
+    EXPECT_STREQ (gncOrderGetID (orders[0]), "000-0000003-0000003");
+    EXPECT_STREQ (gncOrderGetID (orders[2]), "000-0000001-0000001");
+}
+
+TEST_F (OrderLinks, a_deleted_charge_is_no_longer_linked)
+{
+    auto trans = charge ("AMZN Mktp US", 5120, day (2), m_pets);
+    link ();
+    auto first = order ("000-0000001-0000001");
+    ASSERT_EQ (linked_charges (first).size (), 1u);
+    xaccTransBeginEdit (trans);
+    xaccTransDestroy (trans);
+    xaccTransCommitEdit (trans);
+    EXPECT_TRUE (linked_charges (first).empty ());
+    // Its payment is open again.
+    OrderIndex index {m_book, "Amazon"};
+    EXPECT_TRUE (open_payment (index, first, 0));
+}
+
 TEST_F (OrderLinks, a_mixed_order_suggests_the_largest_share_as_doubtful)
 {
     auto first = order ("000-0000001-0000001");

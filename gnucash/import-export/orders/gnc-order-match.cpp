@@ -184,7 +184,7 @@ category_of (const Transaction* trans)
 
 /** What each transaction linked to the order paid: (transaction, payment index). */
 std::vector<std::pair<Transaction*, int>>
-linked_charges (QofBook* book, GncOrder* order)
+linked_to (QofBook* book, GncOrder* order)
 {
     struct Found { QofBook* book; GncOrder* order; std::vector<std::pair<Transaction*, int>> list; } found {book, order, {}};
     qof_instance_foreach_slot (QOF_INSTANCE (order), ROOT.c_str (), "paid-by",
@@ -519,7 +519,7 @@ OrderIndex::OrderIndex (QofBook* book, const std::string& seller) : m_book {book
             continue;
         auto payments = parse_payments_text (text_of (inst, order_path ("payments")));
         std::map<int, Cents> linked;
-        for (auto& [trans, index] : linked_charges (book, order))
+        for (auto& [trans, index] : linked_to (book, order))
         {
             auto amount = amount_of (QOF_INSTANCE (trans), AMOUNT).value_or (0);
             linked[index] += amount;
@@ -555,7 +555,7 @@ std::optional<OrderSuggestion>
 OrderIndex::suggest_refund (GncOrder* order) const
 {
     std::map<Account*, int> accounts;
-    for (auto& [trans, index] : linked_charges (m_book, order))
+    for (auto& [trans, index] : linked_to (m_book, order))
         if (index >= 0)
             if (auto account = category_of (trans))
                 ++accounts[account];
@@ -654,6 +654,97 @@ OrderIndex::suggest (const OpenPayment& payment) const
         suggestion.reason = format (_("%s order %s: %s"), m_seller.c_str (), gncOrderGetID (payment.order),
                                     items.c_str ());
     return suggestion;
+}
+
+std::vector<LinkedCharge>
+linked_charges (GncOrder* order)
+{
+    std::vector<LinkedCharge> result;
+    auto book = qof_instance_get_book (QOF_INSTANCE (order));
+    for (auto& [trans, index] : linked_to (book, order))
+    {
+        LinkedCharge charge;
+        charge.trans = trans;
+        charge.payment = index;
+        auto amount = amount_of (QOF_INSTANCE (trans), AMOUNT).value_or (0);
+        charge.split = charge_split (trans, amount);
+        if (auto c = charge.split ? charge_of (charge.split) : std::nullopt)
+            charge.amount = c->amount;
+        result.push_back (charge);
+    }
+    std::stable_sort (result.begin (), result.end (), [](auto& a, auto& b) {
+        return xaccTransGetDate (a.trans) < xaccTransGetDate (b.trans);
+    });
+    return result;
+}
+
+OrderDetails
+order_details (GncOrder* order)
+{
+    OrderDetails d;
+    d.order = order;
+    auto inst = QOF_INSTANCE (order);
+    auto owner = gncOwnerGetEndOwner (gncOrderGetOwner (order));
+    if (gncOwnerGetType (owner) == GNC_OWNER_VENDOR && gncVendorGetName (gncOwnerGetVendor (owner)))
+        d.seller = gncVendorGetName (gncOwnerGetVendor (owner));
+    d.id = gncOrderGetID (order) ? gncOrderGetID (order) : "";
+    d.url = gncOrderGetReference (order) ? gncOrderGetReference (order) : "";
+    d.date = gncOrderGetDateOpened (order);
+    d.total = amount_of (inst, order_path ("total"));
+    d.shipping = amount_of (inst, order_path ("shipping"));
+    d.shipping_refund = amount_of (inst, order_path ("shipping-refund"));
+    d.gift = amount_of (inst, order_path ("gift"));
+    d.tax = amount_of (inst, order_path ("tax"));
+    d.refund = amount_of (inst, order_path ("refund"));
+    d.payments = parse_payments_text (text_of (inst, order_path ("payments")));
+    d.from_orders_table = qof_instance_get_path_kvp<int64_t> (inst, order_path ("orders-table")).has_value ();
+    d.from_items_table = qof_instance_get_path_kvp<int64_t> (inst, order_path ("items-table")).has_value ();
+    for (auto entry : entries_of (order))
+    {
+        auto einst = QOF_INSTANCE (entry);
+        ItemDetails item;
+        item.name = gncEntryGetDescription (entry) ? gncEntryGetDescription (entry) : "";
+        auto quantity = gncEntryGetQuantity (entry);
+        if (!gnc_numeric_zero_p (quantity))
+            item.quantity = gnc_numeric_num (gnc_numeric_convert (quantity, 1, GNC_HOW_RND_ROUND));
+        if (auto price = gncEntryGetBillPrice (entry); !gnc_numeric_zero_p (price))
+            item.unit_price = cents (price);
+        item.total_price = amount_of (einst, item_path ("total-price"));
+        item.category = text_of (einst, item_path ("category"));
+        item.url = text_of (einst, item_path ("url"));
+        item.asin = text_of (einst, item_path ("asin"));
+        auto subscribe = qof_instance_get_path_kvp<int64_t> (einst, item_path ("subscribe"));
+        item.subscribe = subscribe && *subscribe;
+        item.account = gncEntryGetBillAccount (entry);
+        d.items.push_back (std::move (item));
+    }
+    d.charges = linked_charges (order);
+    return d;
+}
+
+std::vector<GncOrder*>
+imported_orders (QofBook* book)
+{
+    std::vector<GncOrder*> orders;
+    qof_collection_foreach (qof_book_get_collection (book, GNC_ID_ORDER),
+                            [](QofInstance* inst, gpointer data) {
+                                auto list = static_cast<std::vector<GncOrder*>*> (data);
+                                auto order = GNC_ORDER (inst);
+                                auto owner = gncOwnerGetEndOwner (gncOrderGetOwner (order));
+                                if (gncOwnerGetType (owner) != GNC_OWNER_VENDOR)
+                                    return;
+                                if (qof_instance_get_path_kvp<int64_t> (inst, order_path ("orders-table"))
+                                    || qof_instance_get_path_kvp<int64_t> (inst, order_path ("items-table")))
+                                    list->push_back (order);
+                            },
+                            &orders);
+    std::sort (orders.begin (), orders.end (), [](GncOrder* a, GncOrder* b) {
+        auto da = gncOrderGetDateOpened (a), db = gncOrderGetDateOpened (b);
+        if (da != db)
+            return da > db;
+        return std::string {gncOrderGetID (a) ? gncOrderGetID (a) : ""} > std::string {gncOrderGetID (b) ? gncOrderGetID (b) : ""};
+    });
+    return orders;
 }
 
 int

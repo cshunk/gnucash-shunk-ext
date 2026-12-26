@@ -171,6 +171,57 @@ private:
     std::optional<OrderSuggestion> suggest_refund (GncOrder* order) const;
 };
 
+/** A charge linked to an order. */
+struct LinkedCharge
+{
+    Transaction* trans = nullptr;
+    /** The split in the account that paid. */
+    const Split* split = nullptr;
+    /** Which payment it paid (from 0), or -1 for the refund. */
+    int payment = 0;
+    /** Paid; negative for a credit. */
+    Cents amount = 0;
+};
+
+/** The charges linked to the order, by date. */
+std::vector<LinkedCharge> linked_charges (GncOrder* order);
+
+/** An item of an order, as kept. */
+struct ItemDetails
+{
+    std::string name;
+    std::int64_t quantity = 1;
+    std::optional<Cents> unit_price;
+    std::optional<Cents> total_price;
+    std::string category;
+    std::string url;
+    std::string asin;
+    bool subscribe = false;
+    Account* account = nullptr;
+};
+
+/** Everything kept about an imported order. */
+struct OrderDetails
+{
+    GncOrder* order = nullptr;
+    std::string seller;
+    std::string id;
+    std::string url;
+    time64 date = 0;
+    std::optional<Cents> total, shipping, shipping_refund, gift, tax, refund;
+    std::vector<Payment> payments;
+    std::vector<ItemDetails> items;
+    std::vector<LinkedCharge> charges;
+    /** Which tables it was imported from. */
+    bool from_orders_table = false;
+    bool from_items_table = false;
+};
+
+OrderDetails order_details (GncOrder* order);
+
+/** The book's imported orders (vendor orders imported from an order file), newest first. */
+std::vector<GncOrder*> imported_orders (QofBook* book);
+
 /** Links the seller's orders to matching charges already in the book that aren't linked yet, and
  *  records each linked charge's category on its order's items. Returns how many were linked. */
 int link_existing (QofBook* book, const std::string& seller, const std::vector<std::string>& words,

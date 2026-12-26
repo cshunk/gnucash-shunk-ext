@@ -4,6 +4,8 @@
  * Copyright (C) 2003 Jan Arne Petersen <jpetersen@uni-bonn.de>       *
  * Copyright (C) 2003,2005,2006 David Hampton <hampton@employees.org> *
  * Copyright (C) 2011, Robert Fewell                                  *
+ * Modified 2026-12-25 for gnucash-shunk-ext: View Order, for a       *
+ * transaction linked to an imported order.                           *
  *                                                                    *
  * This program is free software; you can redistribute it and/or      *
  * modify it under the terms of the GNU General Public License as     *
@@ -87,6 +89,8 @@
 #include "engine-helpers.h"
 #include "qofbookslots.h"
 #include "gnc-gtk-utils.h"
+#include "dialog-order-view.hpp"
+#include "gnc-order-match.hpp"
 
 /* gschema: org.gnucash.GnuCash.general.register.JumpMultipleSplits */
 typedef enum : gint
@@ -181,6 +185,7 @@ static void gnc_plugin_page_register_cmd_transaction_report (GSimpleAction *simp
 static void gnc_plugin_page_register_cmd_linked_transaction (GSimpleAction *simple, GVariant *paramter, gpointer user_data);
 static void gnc_plugin_page_register_cmd_linked_transaction_open (GSimpleAction *simple, GVariant *paramter, gpointer user_data);
 static void gnc_plugin_page_register_cmd_jump_linked_invoice (GSimpleAction *simple, GVariant *paramter, gpointer user_data);
+static void gnc_plugin_page_register_cmd_view_order (GSimpleAction *simple, GVariant *paramter, gpointer user_data);
 
 static void gnc_plugin_page_help_changed_cb (GNCSplitReg* gsr,
                                              GncPluginPageRegister* page);
@@ -263,6 +268,7 @@ static GActionEntry gnc_plugin_page_register_actions [] =
     { "LinkTransactionAction", gnc_plugin_page_register_cmd_linked_transaction, NULL, NULL, NULL },
     { "LinkedTransactionOpenAction", gnc_plugin_page_register_cmd_linked_transaction_open, NULL, NULL, NULL },
     { "JumpLinkedInvoiceAction", gnc_plugin_page_register_cmd_jump_linked_invoice, NULL, NULL, NULL },
+    { "ViewOrderAction", gnc_plugin_page_register_cmd_view_order, NULL, NULL, NULL },
     { "ViewSortByAction", gnc_plugin_page_register_cmd_view_sort_by, NULL, NULL, NULL },
     { "ViewFilterByAction", gnc_plugin_page_register_cmd_view_filter_by, NULL, NULL, NULL },
     { "ViewRefreshAction", gnc_plugin_page_register_cmd_reload, NULL, NULL, NULL },
@@ -916,6 +922,10 @@ gnc_plugin_page_register_ui_update (gpointer various,
         auto invoices = invoices_from_transaction (trans);
         g_simple_action_set_enabled (G_SIMPLE_ACTION(action), !invoices.empty());
     }
+    /* 'View Order': the transaction is linked to an imported order */
+    action = gnc_plugin_page_get_action (GNC_PLUGIN_PAGE(page), "ViewOrderAction");
+    g_simple_action_set_enabled (G_SIMPLE_ACTION(action),
+                                 trans && gnc::orders::linked_order (trans) != nullptr);
 
     gnc_plugin_business_split_reg_ui_update (GNC_PLUGIN_PAGE(page));
 
@@ -3010,6 +3020,22 @@ invoice_from_split (Split* split)
     return invoice;
 }
 
+
+static void
+gnc_plugin_page_register_cmd_view_order (GSimpleAction *simple,
+                                         GVariant      *paramter,
+                                         gpointer       user_data)
+{
+    auto page = GNC_PLUGIN_PAGE_REGISTER(user_data);
+    g_return_if_fail (GNC_IS_PLUGIN_PAGE_REGISTER (page));
+    auto priv = GNC_PLUGIN_PAGE_REGISTER_GET_PRIVATE (page);
+    auto reg = gnc_ledger_display_get_split_register (priv->gsr->ledger);
+    auto txn = gnc_split_register_get_current_trans (reg);
+    auto order = txn ? gnc::orders::linked_order (txn) : nullptr;
+    if (order)
+        gnc_order_view_open (GTK_WINDOW (GNC_PLUGIN_PAGE(page)->window),
+                             qof_instance_get_book (QOF_INSTANCE (txn)), order);
+}
 
 static void
 gnc_plugin_page_register_cmd_jump_linked_invoice (GSimpleAction *simple,

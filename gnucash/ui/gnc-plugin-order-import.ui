@@ -1,5 +1,5 @@
 <?xml version="1.0"?>
-<!-- Added 2026-12-25 for gnucash-shunk-ext: the Import Orders command. -->
+<!-- Added 2026-12-25 for gnucash-shunk-ext: the Import Orders and Imported Orders commands. -->
 <interface>
 
   <menu id="FilePlaceholder1">
@@ -7,6 +7,14 @@
       <attribute name="label" translatable="yes">Import _Orders…</attribute>
       <attribute name="action">gnc-plugin-order-import-actions.OrderImportAction</attribute>
       <attribute name="tooltip" translatable="yes">Import orders, such as the order tables of Amazon Order History Reporter, so that card charges can be matched to them</attribute>
+    </item>
+  </menu>
+
+  <menu id="ToolsPlaceholder1">
+    <item>
+      <attribute name="label" translatable="yes">Imported _Orders…</attribute>
+      <attribute name="action">gnc-plugin-order-import-actions.OrderViewAction</attribute>
+      <attribute name="tooltip" translatable="yes">Show the imported orders, their items, and the charges that paid them</attribute>
     </item>
   </menu>
 

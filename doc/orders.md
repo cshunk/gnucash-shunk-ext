@@ -34,8 +34,26 @@ reference, and each item is an entry of the order. What GnuCash's orders have no
 the payments, the tax and Amazon's category, is kept with them (as slots under `gnucash-shunk-ext`).
 They are saved with the book, in XML or SQLite files alike.
 
-GnuCash's own order window is not used: it is hidden in GnuCash and made for customer orders. A view
-of imported orders is planned.
+GnuCash's own order window is not used: it is hidden in GnuCash and made for customer orders.
+
+## Seeing the orders
+
+Choose **Tools > Imported Orders…** to see them, newest first, with their items, totals and the
+charges that paid them. The search box finds orders by their number, an item's name, Amazon's
+category or an item's account; **Only orders not matched to a charge** shows those still waiting for
+one. Choosing an order shows below it:
+
+- its amounts (total, tax, shipping, gift cards, refunds) and payments, each with the charge that
+  paid it, if one is matched;
+- its items, with their quantity, price, Amazon's category and account; double-click one to open its
+  page in your web browser, and use **Open the Order's Page** for the order's;
+- the charges linked to it; double-click one to open it in its account's register.
+
+In a register, a transaction linked to an order has **View Order** in its Transaction menu and its
+right-click menu, which opens the window at that order.
+
+Nothing can be changed in the window. It follows changes to orders and transactions while it is
+open, and closes with the book.
 
 ## Matching card charges to orders
 

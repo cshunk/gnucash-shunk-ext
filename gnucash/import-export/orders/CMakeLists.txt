@@ -18,8 +18,8 @@ set(order_import_SOURCES gnc-plugin-order-import.cpp)
 set(order_import_HEADERS gnc-plugin-order-import.h)
 
 add_library(gnc-order-import ${order_import_SOURCES} ${order_import_HEADERS})
-target_link_libraries(gnc-order-import gnc-orders gnc-generic-import gnc-gnome-utils gnc-app-utils gnc-engine PkgConfig::GTK3)
-target_include_directories(gnc-order-import PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(gnc-order-import gnc-orders gnc-generic-import gnc-gnome gnc-gnome-utils gnc-app-utils gnc-engine PkgConfig::GTK3)
+target_include_directories(gnc-order-import PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${CMAKE_SOURCE_DIR}/gnucash/gnome)
 target_compile_definitions(gnc-order-import PRIVATE -DG_LOG_DOMAIN=\"gnc.import.orders\")
 
 if (APPLE)

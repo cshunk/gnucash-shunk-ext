@@ -1,3 +1,4 @@
+# Modified 2026-12-25 for gnucash-shunk-ext: the Imported Orders window.
 
 add_subdirectory(test)
 
@@ -11,6 +12,7 @@ set (gnc_gnome_noinst_HEADERS
   business-urls.h
   business-gnome-utils.h
   dialog-doclink.h
+  dialog-order-view.hpp
   dialog-billterms.h
   dialog-choose-owner.h
   dialog-customer.h
@@ -78,6 +80,7 @@ set (gnc_gnome_SOURCES
   business-urls.c
   business-gnome-utils.c
   dialog-doclink.c
+  dialog-order-view.cpp
   dialog-billterms.c
   dialog-choose-owner.c
   dialog-commodities.cpp
@@ -137,6 +140,7 @@ set_source_files_properties (${gnc_gnome_SOURCES} PROPERTIES OBJECT_DEPENDS ${CO
 
 add_library (gnc-gnome ${gnc_gnome_SOURCES} ${gnc_gnome_noinst_HEADERS} ${SWIG_GNOME_C})
 target_link_libraries(gnc-gnome
+    gnc-orders
     gnc-gnome-search
     gnc-ledger-core
     gnc-report

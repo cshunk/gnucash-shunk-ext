@@ -31,6 +31,7 @@
 #include "gnc-order-files.hpp"
 #include "gnc-order-match.hpp"
 #include "import-categorize.hpp"
+#include "dialog-order-view.hpp"
 
 #include "dialog-utils.h"
 #include "gnc-file.h"
@@ -46,17 +47,20 @@ static QofLogModule log_module = G_LOG_DOMAIN;
 #define GNC_PREFS_GROUP "dialogs.import.csv"
 
 static void gnc_plugin_order_import_cmd (GSimpleAction *simple, GVariant *parameter, gpointer user_data);
+static void gnc_plugin_order_view_cmd (GSimpleAction *simple, GVariant *parameter, gpointer user_data);
 
 #define PLUGIN_ACTIONS_NAME "gnc-plugin-order-import-actions"
 #define PLUGIN_UI_FILENAME "gnc-plugin-order-import.ui"
 
 static GActionEntry gnc_plugin_actions[] = {
     {"OrderImportAction", gnc_plugin_order_import_cmd, nullptr, nullptr, nullptr},
+    {"OrderViewAction", gnc_plugin_order_view_cmd, nullptr, nullptr, nullptr},
 };
 static guint gnc_plugin_n_actions = G_N_ELEMENTS (gnc_plugin_actions);
 
 static const gchar *gnc_plugin_load_ui_items[] = {
     "FilePlaceholder1",
+    "ToolsPlaceholder1",
     nullptr,
 };
 
@@ -102,6 +106,13 @@ gnc_plugin_order_import_cmd (GSimpleAction *simple, GVariant *parameter, gpointe
 {
     auto data = static_cast<GncMainWindowActionData *> (user_data);
     gnc_order_import_files (GTK_WINDOW (data->window));
+}
+
+static void
+gnc_plugin_order_view_cmd (GSimpleAction *simple, GVariant *parameter, gpointer user_data)
+{
+    auto data = static_cast<GncMainWindowActionData *> (user_data);
+    gnc_order_view_open (GTK_WINDOW (data->window), gnc_get_current_book (), nullptr);
 }
 
 void

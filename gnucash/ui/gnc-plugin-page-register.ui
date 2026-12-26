@@ -1,4 +1,5 @@
 <?xml version="1.0"?>
+<!-- Modified 2026-12-25 for gnucash-shunk-ext: View Order. -->
 <interface>
 
   <menu id="FilePlaceholder3">
@@ -222,6 +223,12 @@
       <attribute name="tooltip" translatable="yes">Jump to the linked invoice, bill, expense or credit note.</attribute>
       <attribute name="temp" translatable="no">yes</attribute>
     </item>
+    <item>
+      <attribute name="label" translatable="yes">View _Order</attribute>
+      <attribute name="action">GncPluginPageRegisterActions.ViewOrderAction</attribute>
+      <attribute name="tooltip" translatable="yes">Show the imported order this transaction paid for.</attribute>
+      <attribute name="temp" translatable="no">yes</attribute>
+    </item>
   </menu>
 
   <menu id="ActionsPlaceholder4">
@@ -406,6 +413,11 @@
         <attribute name="action">GncPluginPageRegisterActions.JumpLinkedInvoiceAction</attribute>
         <attribute name="tooltip" translatable="yes">Jump to the linked invoice, bill, expense or credit note.</attribute>
       </item>
+      <item>
+        <attribute name="label" translatable="yes">View _Order</attribute>
+        <attribute name="action">GncPluginPageRegisterActions.ViewOrderAction</attribute>
+        <attribute name="tooltip" translatable="yes">Show the imported order this transaction paid for.</attribute>
+      </item>
     </section>
     <section>
       <item>
@@ -517,6 +529,11 @@
         <attribute name="label" translatable="yes">Jump to Business item</attribute>
         <attribute name="action">GncPluginPageRegisterActions.JumpLinkedInvoiceAction</attribute>
         <attribute name="tooltip" translatable="yes">Jump to the linked invoice, bill, expense or credit note.</attribute>
+      </item>
+      <item>
+        <attribute name="label" translatable="yes">View _Order</attribute>
+        <attribute name="action">GncPluginPageRegisterActions.ViewOrderAction</attribute>
+        <attribute name="tooltip" translatable="yes">Show the imported order this transaction paid for.</attribute>
       </item>
     </section>
     <section>
