@@ -17,6 +17,8 @@
  * You should have received a copy of the GNU General Public License*
  * along with this program; if not, see                             *
  * <https://www.gnu.org/licenses/>                                  *
+ *                                                                  *
+ * Modified 2026-12-25: the "orders" settings.                      *
 \********************************************************************/
 
 #include "gnc-categorize-settings.hpp"
@@ -101,6 +103,8 @@ public:
                 read_texts (key, value, m_result.settings.businesses);
             else if (key == "patterns")
                 read_patterns (value);
+            else if (key == "orders")
+                read_orders (value);
             else
                 problem (_("The setting “%s” isn't known, so it is ignored."), key.c_str ());
         }
@@ -190,6 +194,66 @@ private:
                     rules.push_back ({text, words, *full});
             }
         }
+    }
+
+    /** { "days": n, "sellers": { name: ["word", …] or "word,…" } } */
+    void read_orders (const pt::ptree& value)
+    {
+        if (value.empty () && !trimmed (value.data ()).empty ())
+        {
+            problem (_("“orders” should hold “days” and “sellers”."));
+            return;
+        }
+        for (auto& [key, item] : value)
+        {
+            if (key == "days")
+            {
+                auto text = item.data ();
+                char* end = nullptr;
+                auto days = g_ascii_strtoll (text.c_str (), &end, 10);
+                if (!item.empty () || text.empty () || *end || days < 0 || days > 60)
+                    problem (_("The days for orders must be a whole number from 0 to 60, not “%s”. Using %d."),
+                             text.c_str (), m_result.settings.order_days);
+                else
+                    m_result.settings.order_days = static_cast<int> (days);
+            }
+            else if (key == "sellers")
+                read_sellers (item);
+            else
+                problem (_("The setting “%s” isn't known, so it is ignored."), ("orders." + key).c_str ());
+        }
+    }
+
+    void read_sellers (const pt::ptree& value)
+    {
+        if (value.empty () && !trimmed (value.data ()).empty ())
+        {
+            problem (_("“sellers” should list sellers, each with the words of its charges."));
+            return;
+        }
+        std::vector<Seller> sellers;
+        for (auto& [name, texts] : value)
+        {
+            Seller seller {trimmed (name), {}};
+            std::vector<std::string> parts;
+            if (texts.empty ())
+            {
+                std::istringstream list {texts.data ()};
+                for (std::string part; std::getline (list, part, ',');)
+                    parts.push_back (part);
+            }
+            else
+                for (auto& [key, item] : texts)
+                    parts.push_back (item.data ());
+            for (auto& part : parts)
+                if (auto words = joined (trimmed (part)); !words.empty ())
+                    seller.words.push_back (words);
+            if (seller.name.empty () || seller.words.empty ())
+                problem (_("The seller “%s” needs a name and the words of its charges."), name.c_str ());
+            else
+                sellers.push_back (std::move (seller));
+        }
+        m_result.settings.sellers = std::move (sellers);
     }
 
     /** { pattern: account } */

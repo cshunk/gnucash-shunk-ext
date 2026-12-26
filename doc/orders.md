@@ -37,5 +37,35 @@ They are saved with the book, in XML or SQLite files alike.
 GnuCash's own order window is not used: it is hidden in GnuCash and made for customer orders. A view
 of imported orders is planned.
 
-The items' accounts are not chosen when orders are imported. They will be learned from the card
-charges they paid for, once those are matched (planned next).
+## Matching card charges to orders
+
+A card charge from a shop is matched to one of its orders' payments: the same amount, made from 5 days
+before the charge to the same day. When two payments fit, the one made with the same card wins, then
+the nearest date. An order shipped in parts may be paid by two or three charges that add up to its
+payment. A credit from the shop is matched to an order refunded by that amount, up to 120 days after
+the order. A gift-card payment is never matched, since no card charge paid it.
+
+Which card numbers belong to which of your accounts is learned from the charges already matched. A
+card replaced after fraud gets a new number but stays the same account, so several numbers may belong
+to one account. A payment whose number hasn't been seen yet can match a charge on any account; one
+whose number has been seen only on other accounts can't.
+
+The shops, the words of their charges and the number of days are in the categorizer's settings file
+(see `local-categorizer.md`); Amazon's are used if it says nothing.
+
+Matching happens in two places:
+
+- **When orders are imported,** charges already in the book are linked to the orders they paid, and
+  each charge's category is given to its order's items that have no account yet. The summary says how
+  many were linked. This only adds links: no transaction is changed.
+- **In the import window,** new charges are matched to their orders, all together. Each is suggested
+  the account of its order's items, with the order as the reason. Items without an account are
+  guessed from earlier items with the same ASIN or name, else the same Amazon category, else a
+  broader one. If the items go to several accounts, the one with the largest share is suggested, as
+  doubtful. When you accept the import, the charge is linked to its order and its category is given
+  to the order's items that have none, so later orders of the same things are suggested better.
+
+A charge and its order are linked both ways (slots under `gnucash-shunk-ext`: `order/pays`,
+`order/payment` and `order/amount` on the transaction, `paid-by/<transaction>` on the order), so a
+payment isn't matched twice. A charge isn't split across its items' accounts; split it by hand if you
+want to.

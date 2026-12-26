@@ -207,6 +207,30 @@ TEST (CategorizeSettings, reports_mistakes_and_uses_the_rest)
     EXPECT_TRUE (loaded.settings.patterns.empty ());
 }
 
+TEST (CategorizeSettings, sellers_of_orders)
+{
+    auto defaults = settings ("{}");
+    EXPECT_EQ (defaults.order_days, 5);
+    ASSERT_EQ (defaults.sellers.size (), 1u);
+    EXPECT_EQ (defaults.sellers[0].name, "Amazon");
+    EXPECT_EQ (defaults.sellers[0].words, (std::vector<std::string> {"amazon", "amzn"}));
+
+    auto s = settings (R"({ "orders": { "days": 7, "sellers": { "Example Store": ["Example Store", "EXST"],
+                                                                 "Corner Shop": "Corner Shop, CSHOP" } } })");
+    EXPECT_EQ (s.order_days, 7);
+    ASSERT_EQ (s.sellers.size (), 2u);
+    EXPECT_EQ (s.sellers[0].name, "Example Store");
+    EXPECT_EQ (s.sellers[0].words, (std::vector<std::string> {"examplestore", "exst"}));
+    EXPECT_EQ (s.sellers[1].words, (std::vector<std::string> {"cornershop", "cshop"}));
+
+    auto loaded = read_settings (R"({ "orders": { "days": "soon", "colour": 1, "sellers": { "Nobody": [] } } })",
+                                 accounts);
+    // Days, an unknown setting, and a seller without words.
+    EXPECT_EQ (loaded.problems.size (), 3u);
+    EXPECT_EQ (loaded.settings.order_days, 5);
+    EXPECT_TRUE (loaded.settings.sellers.empty ());
+}
+
 TEST (CategorizeSettings, reports_bad_json_with_its_line)
 {
     auto loaded = read_settings ("{\n  \"threshold\": 0.9,\n  oops\n}", accounts);

@@ -55,6 +55,8 @@ struct ImportSummary
     int added = 0;
     int updated = 0;
     int unchanged = 0;
+    /** Charges already in the book linked to their orders afterwards (see link_existing). */
+    int linked = 0;
     std::vector<std::string> problems;
     /** The orders the files had. */
     std::set<GncOrder*> orders;

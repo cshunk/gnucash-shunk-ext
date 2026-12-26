@@ -257,6 +257,7 @@ ImportSummary::operator+= (const ImportSummary& other)
     added += other.added;
     updated += other.updated;
     unchanged += other.unchanged;
+    linked += other.linked;
     orders.insert (other.orders.begin (), other.orders.end ());
     problems.insert (problems.end (), other.problems.begin (), other.problems.end ());
     return *this;
@@ -285,6 +286,8 @@ ImportSummary::text () const
     line (N_("%d order added."), N_("%d orders added."), added);
     line (N_("%d order updated."), N_("%d orders updated."), updated);
     line (N_("%d order already up to date."), N_("%d orders already up to date."), unchanged);
+    line (N_("%d charge already in the book was linked to its order."),
+          N_("%d charges already in the book were linked to their orders."), linked);
     line (N_("%d order is known only from an items table. Import the orders table too, so that its "
              "payments can be matched to card charges."),
           N_("%d orders are known only from an items table. Import the orders table too, so that their "

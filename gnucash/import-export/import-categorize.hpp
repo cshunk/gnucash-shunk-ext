@@ -17,6 +17,8 @@
  * You should have received a copy of the GNU General Public License*
  * along with this program; if not, see                             *
  * <https://www.gnu.org/licenses/>                                  *
+ *                                                                  *
+ * Modified 2026-12-25: suggestions from imported orders.           *
 \********************************************************************/
 
 #ifndef IMPORT_CATEGORIZE_HPP
@@ -33,10 +35,14 @@
 #include "gnc-categorize-book.hpp"
 #include "gnc-categorize-settings.hpp"
 #include "gnc-local-categorizer.hpp"
+#include "gnc-order-match.hpp"
 #include "import-backend.h"
 
 /** The settings file chosen in Preferences; empty if none, when the book's copy is used. */
 std::filesystem::path categorizer_settings_file ();
+
+/** The categorizer's settings for the book, whether or not the categorizer is turned on. */
+gnc::categorize::Settings categorizer_settings (QofBook* book);
 
 /** The local categorizer, for one import. It suggests a category for each new transaction, and
  *  learns from the categories the user accepts. */
@@ -47,12 +53,17 @@ public:
      *  made. */
     static std::unique_ptr<ImportCategorizer> create (QofBook* book);
 
+    /** Matches the new transactions of an import to imported orders, all together, before any is
+     *  suggested a category. */
+    void match_orders (GSList* infos);
+
     /** Suggests a category for a new transaction that needs one and has none chosen by the user.
      *  An answer that reaches the threshold replaces GnuCash's own guess; a lower one is used only
      *  if GnuCash has no guess, or agrees. */
     void suggest (GNCImportTransInfo* info);
 
-    /** The user accepted the import of this transaction, with its category. */
+    /** The user accepted the import of this transaction, with its category. A transaction matched
+     *  to an order is linked to it, and its category recorded on the order's items. */
     void accepted (GNCImportTransInfo* info);
 
     /** Keeps what was learned, for the next import. */
@@ -81,6 +92,19 @@ private:
     gnc::categorize::Settings m_settings;
     gnc::categorize::RememberedEntries m_remembered;
     std::map<Account*, std::unique_ptr<gnc::categorize::LocalCategorizer>> m_by_account;
+
+    struct OrderMatch
+    {
+        const gnc::orders::OrderIndex* index;
+        gnc::orders::OpenPayment payment;
+        gnc::orders::Charge charge;
+        gnc::orders::ChargeMatch match;
+    };
+    std::vector<std::unique_ptr<gnc::orders::OrderIndex>> m_orders;
+    std::map<GNCImportTransInfo*, OrderMatch> m_order_matches;
+
+    /** The suggestion of the transaction's order, if it was matched to one. */
+    bool suggest_from_order (GNCImportTransInfo* info, Account* account);
 };
 
 #endif

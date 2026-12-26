@@ -9,6 +9,8 @@
  * by the local categorizer, with how sure each one is.             *
  * Modified 2026-12-25: making a categorizer rule from the selected *
  * rows, and opening the Categorizer Rules window.                  *
+ * Modified 2026-12-25: new transactions matched to imported orders *
+ * together, before categories are suggested.                       *
  *                                                                  *
  * This program is free software; you can redistribute it and/or    *
  * modify it under the terms of the GNU General Public License as   *
@@ -2653,6 +2655,17 @@ perform_matching (GNCImportMainMatcher *gui, GHashTable *account_hash)
 
         // Sort the matches, select the best match, and set the action.
         gnc_import_TransInfo_init_matches (txn_info, gui->user_settings);
+    }
+
+    // The new transactions are matched to imported orders all together, since an order shipped
+    // in parts is paid by several of them.
+    if (gui->categorizer)
+        gui->categorizer->match_orders (gui->temp_trans_list);
+
+    for (GSList *imported_txn = gui->temp_trans_list; imported_txn !=NULL;
+         imported_txn = g_slist_next (imported_txn))
+    {
+        auto txn_info = static_cast<GNCImportTransInfo*>(imported_txn->data);
 
         if (gui->categorizer)
             gui->categorizer->suggest (txn_info);

@@ -381,6 +381,7 @@ gnucash/import-export/ofx/gnc-plugin-ofx.ui
 gnucash/import-export/ofx/gschemas/org.gnucash.GnuCash.dialogs.import.ofx.gschema.xml.in
 gnucash/import-export/orders/gnc-order-book.cpp
 gnucash/import-export/orders/gnc-order-files.cpp
+gnucash/import-export/orders/gnc-order-match.cpp
 gnucash/import-export/orders/gnc-plugin-order-import.cpp
 gnucash/import-export/qif-imp/assistant-qif-import.c
 gnucash/import-export/qif-imp/dialog-account-picker.c

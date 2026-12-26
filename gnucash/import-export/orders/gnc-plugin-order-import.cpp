@@ -21,6 +21,7 @@
 #include <config.h>
 
 #include <exception>
+#include <set>
 #include <string>
 
 #include <glib/gi18n.h>
@@ -28,6 +29,8 @@
 #include "gnc-plugin-order-import.h"
 #include "gnc-order-book.hpp"
 #include "gnc-order-files.hpp"
+#include "gnc-order-match.hpp"
+#include "import-categorize.hpp"
 
 #include "dialog-utils.h"
 #include "gnc-file.h"
@@ -123,6 +126,7 @@ gnc_order_import_files (GtkWindow *parent)
     auto book = gnc_get_current_book ();
     gnc::orders::ImportSummary summary;
     std::string failures;
+    std::set<std::string> sellers;
     for (auto node = files; node; node = node->next)
     {
         auto name = static_cast<char *> (node->data);
@@ -133,6 +137,7 @@ gnc_order_import_files (GtkWindow *parent)
             auto file = gnc::orders::read_order_file (path);
             PINFO ("%s: %s, %zu orders", name, file.format.c_str (), file.orders.size ());
             summary += gnc::orders::import_orders (book, file, gnc_default_currency ());
+            sellers.insert (file.seller);
         }
         catch (const std::exception &error)
         {
@@ -142,6 +147,24 @@ gnc_order_import_files (GtkWindow *parent)
         }
     }
     g_slist_free_full (files, g_free);
+
+    // Charges already in the book are linked to the orders they paid.
+    if (!sellers.empty ())
+    {
+        try
+        {
+            auto settings = categorizer_settings (book);
+            gnc::orders::MatchOptions options;
+            options.days = settings.order_days;
+            for (auto& seller : settings.sellers)
+                if (sellers.contains (seller.name))
+                    summary.linked += gnc::orders::link_existing (book, seller.name, seller.words, options);
+        }
+        catch (const std::exception &error)
+        {
+            failures += std::string {_("Linking the orders to charges in the book failed: ")} + error.what () + "\n";
+        }
+    }
 
     auto text = summary.text ();
     if (!failures.empty ())

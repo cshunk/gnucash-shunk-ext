@@ -12,4 +12,8 @@ set(order_import_test_LIBS gnc-orders gnc-engine gtest)
 gnc_add_test(test-order-import gtest-order-import.cpp
   order_import_test_INCLUDES order_import_test_LIBS)
 
-set_dist_list(test_orders_DIST CMakeLists.txt gtest-order-storage.cpp gtest-order-import.cpp)
+gnc_add_test(test-order-match gtest-order-match.cpp
+  order_import_test_INCLUDES order_import_test_LIBS)
+
+set_dist_list(test_orders_DIST CMakeLists.txt gtest-order-storage.cpp gtest-order-import.cpp
+  gtest-order-match.cpp)

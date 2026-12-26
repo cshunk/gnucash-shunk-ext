@@ -71,7 +71,9 @@ It learns from your past transactions with two splits, seen from the bank or car
 a bank, cash, card, asset or liability account and an income or expense account, and transfers
 involving the account being imported into. Imbalance and Orphan accounts are never suggested.
 
-It tries these methods in turn, the fastest first:
+A charge from a shop whose orders you have imported is first matched to its order (see
+[Importing orders](orders.md)); if the order suggests an account, that suggestion is used, with the
+order as the reason. Otherwise it tries these methods in turn, the fastest first:
 
 1. **Remembered entries.** Text that got a sure answer before gets the same answer.
 2. **Same text.** Text exactly the same as earlier transactions, which always had one category,
@@ -115,6 +117,10 @@ The file is JSON. Every part is optional. For example (all names made up):
     "*ONLINE*STORE*": "Expenses:Shopping",
     "PAYMENT*THANK YOU": "Liabilities:Credit Card",
     "CITY OF [A-Z]*WATER": "Expenses:Utilities:Water"
+  },
+  "orders": {
+    "days": 5,
+    "sellers": { "Amazon": ["Amazon", "AMZN"] }
   }
 }
 ```
@@ -126,6 +132,10 @@ The file is JSON. Every part is optional. For example (all names made up):
   one of a set of characters, such as `[0-9]`, or `[!0-9]` for any other. Put `\` before one of these
   to match it as a plain character. A pattern of nothing but `*` would match everything, so it is
   ignored.
+- **orders:** for matching card charges to imported orders. **days** is how many days before a
+  charge its order's payment may be, from 0 to 60 (5 if not given). **sellers** names each shop as
+  its vendor is named in the book, with the words of its charges; a charge whose text has any of them
+  is that shop's. Without it, Amazon's words are used, as above.
 - **Accounts** are named by their full name, such as `Expenses:Auto:Fuel`, using your book's account
   separator. Just the account's own name, such as `Fuel`, also works if no other account has it.
 

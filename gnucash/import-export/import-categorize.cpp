@@ -17,12 +17,15 @@
  * You should have received a copy of the GNU General Public License*
  * along with this program; if not, see                             *
  * <https://www.gnu.org/licenses/>                                  *
+ *                                                                  *
+ * Modified 2026-12-25: suggestions from imported orders.           *
 \********************************************************************/
 
 #include <config.h>
 
 #include "import-categorize.hpp"
 
+#include <algorithm>
 #include <exception>
 #include <string>
 
@@ -34,6 +37,7 @@
 #include "gnc-prefs.h"
 
 namespace cat = gnc::categorize;
+namespace ord = gnc::orders;
 
 static QofLogModule log_module = GNC_MOD_IMPORT;
 
@@ -66,6 +70,24 @@ std::filesystem::path
 categorizer_settings_file ()
 {
     return settings_file ();
+}
+
+cat::Settings
+categorizer_settings (QofBook* book)
+{
+    cat::Settings settings;
+    try
+    {
+        cat::AccountNames accounts {cat::account_names (book), cat::account_separator ()};
+        auto synced = cat::sync_settings (book, settings_file ());
+        if (synced.settings)
+            settings = cat::read_settings (*synced.settings, accounts).settings;
+    }
+    catch (const std::exception& error)
+    {
+        PWARN ("The categorizer's settings couldn't be read: %s", error.what ());
+    }
+    return settings;
 }
 
 std::unique_ptr<ImportCategorizer>
@@ -122,6 +144,74 @@ ImportCategorizer::for_account (Account* account)
 }
 
 void
+ImportCategorizer::match_orders (GSList* infos)
+{
+    m_order_matches.clear ();
+    m_orders.clear ();
+    try
+    {
+        ord::MatchOptions options;
+        options.days = m_settings.order_days;
+        for (auto& seller : m_settings.sellers)
+        {
+            std::vector<GNCImportTransInfo*> rows;
+            std::vector<ord::Charge> charges;
+            for (auto node = infos; node; node = node->next)
+            {
+                auto info = static_cast<GNCImportTransInfo*> (node->data);
+                // Only new transactions: one matched to a transaction already in the book isn't added.
+                if (gnc_import_TransInfo_get_action (info) != GNCImport_ADD)
+                    continue;
+                auto split = gnc_import_TransInfo_get_fsplit (info);
+                if (!ord::is_sellers (split, seller.words))
+                    continue;
+                if (auto charge = ord::charge_of (split))
+                    rows.push_back (info), charges.push_back (*charge);
+            }
+            if (rows.empty ())
+                continue;
+            auto index = std::make_unique<ord::OrderIndex> (m_book, seller.name);
+            if (index->payments ().empty ())
+                continue;
+            auto matches = ord::match_charges (charges, index->payments (), index->cards (), options);
+            for (std::size_t i = 0; i < rows.size (); ++i)
+                if (matches[i])
+                    m_order_matches[rows[i]] = {index.get (), index->payments ()[matches[i]->payment],
+                                                charges[i], *matches[i]};
+            m_orders.push_back (std::move (index));
+        }
+    }
+    catch (const std::exception& error)
+    {
+        PWARN ("Matching charges to orders failed: %s", error.what ());
+    }
+}
+
+bool
+ImportCategorizer::suggest_from_order (GNCImportTransInfo* info, Account* account)
+{
+    auto it = m_order_matches.find (info);
+    if (it == m_order_matches.end ())
+        return false;
+    auto& found = it->second;
+    auto suggestion = found.index->suggest (found.payment);
+    if (!suggestion || !suggestion->account || suggestion->account == account)
+        return false;
+    auto certainty = suggestion->certainty;
+    // Less sure when the charge is part of a payment, or another payment fitted as well; and a
+    // mixed order is doubtful whatever its share.
+    if (found.match.shared || found.match.tied)
+        certainty *= 0.9;
+    if (suggestion->mixed || found.match.tied)
+        certainty = std::min (certainty, threshold () - 0.01);
+    if (certainty <= 0)
+        return false;
+    gnc_import_TransInfo_set_suggested_destacc (info, suggestion->account, certainty,
+                                                suggestion->reason.c_str ());
+    return true;
+}
+
+void
 ImportCategorizer::suggest (GNCImportTransInfo* info)
 {
     if (gnc_import_TransInfo_get_destacc_selected_manually (info) ||
@@ -131,6 +221,9 @@ ImportCategorizer::suggest (GNCImportTransInfo* info)
     {
         auto split = gnc_import_TransInfo_get_fsplit (info);
         auto account = xaccSplitGetAccount (split);
+        // What was bought says more than who sold it.
+        if (suggest_from_order (info, account))
+            return;
         auto answer = for_account (account).suggest_one (cat::entry_of (split));
         if (!answer)
             return;
@@ -152,13 +245,22 @@ ImportCategorizer::suggest (GNCImportTransInfo* info)
 void
 ImportCategorizer::accepted (GNCImportTransInfo* info)
 {
-    auto dest = gnc_import_TransInfo_get_destacc (info);
-    if (!dest || gnc_import_TransInfo_get_action (info) != GNCImport_ADD)
+    if (gnc_import_TransInfo_get_action (info) != GNCImport_ADD)
         return;
+    auto dest = gnc_import_TransInfo_get_destacc (info);
     try
     {
         auto split = gnc_import_TransInfo_get_fsplit (info);
-        for_account (xaccSplitGetAccount (split)).chosen (cat::entry_of (split), full_name (dest));
+        if (auto it = m_order_matches.find (info); it != m_order_matches.end ())
+        {
+            auto& found = it->second;
+            ord::link_charge (xaccSplitGetParent (split), found.charge, found.payment);
+            if (dest && found.payment.index >= 0)
+                ord::record_account (found.payment.order, dest);
+            m_order_matches.erase (it);
+        }
+        if (dest)
+            for_account (xaccSplitGetAccount (split)).chosen (cat::entry_of (split), full_name (dest));
     }
     catch (const std::exception& error)
     {
