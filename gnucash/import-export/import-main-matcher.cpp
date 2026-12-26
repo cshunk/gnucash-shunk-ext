@@ -10,7 +10,8 @@
  * Modified 2026-12-25: making a categorizer rule from the selected *
  * rows, and opening the Categorizer Rules window.                  *
  * Modified 2026-12-25: new transactions matched to imported orders *
- * together, before categories are suggested.                       *
+ * together, before categories are suggested; searching the web for *
+ * the selected rows' payees.                                       *
  *                                                                  *
  * This program is free software; you can redistribute it and/or    *
  * modify it under the terms of the GNU General Public License as   *
@@ -64,6 +65,7 @@
 #include "gnc-categorize-rules.hpp"
 #include "dialog-categorizer-rules.hpp"
 #include "gnc-categorize-text.hpp"
+#include "gnc-gnome-utils.h"
 #include "import-account-matcher.h"
 #include "import-pending-matches.h"
 #include "gnc-component-manager.h"
@@ -1399,9 +1401,6 @@ make_rule_words_changed_cb (GtkEditable *editable, RuleDialog *dialog)
     g_free (text);
 }
 
-/* Makes a business-name rule for the local categorizer from the selected rows: the words they share
- * and their account, both of which the user can change. The rule goes into the settings, and every
- * row it applies to gets its account at once. */
 /* Opens the Categorizer Rules window. The rules saved there are used for suggestions from then on;
  * the suggestions already in the window stay. */
 static void
@@ -1412,6 +1411,45 @@ gnc_gen_trans_edit_rules_cb (GtkMenuItem *menuitem, GNCImportMainMatcher *info)
         info->categorizer->reload ();
 }
 
+/* Searches the web for the selected rows' payees, each in the user's web browser, so that the user
+ * can find out who an unknown payee is. Words that may be account or card numbers are left out. */
+static void
+gnc_gen_trans_search_web_cb (GtkMenuItem *menuitem, GNCImportMainMatcher *info)
+{
+    auto treeview = GTK_TREE_VIEW (info->view);
+    auto model = gtk_tree_view_get_model (treeview);
+    auto pattern = info->categorizer ? info->categorizer->search_pattern ()
+                                     : categorizer_settings (gnc_get_current_book ()).search;
+    // A few at most, so that selecting the whole window doesn't open a tab for every row.
+    const std::size_t most = 5;
+    std::vector<std::string> searched;
+    for (const auto& ref : get_treeview_selection_refs (treeview, model))
+    {
+        auto path = gtk_tree_row_reference_get_path (ref.get ());
+        GtkTreeIter iter;
+        bool top = gtk_tree_path_get_depth (path) == 1 && gtk_tree_model_get_iter (model, &iter, path);
+        gtk_tree_path_free (path);
+        if (!top)
+            continue;
+        GNCImportTransInfo *trans_info;
+        gtk_tree_model_get (model, &iter, DOWNLOADED_COL_DATA, &trans_info, -1);
+        auto split = gnc_import_TransInfo_get_fsplit (trans_info);
+        auto desc = xaccTransGetDescription (xaccSplitGetParent (split));
+        auto text = (desc && *desc) ? desc : xaccSplitGetMemo (split);
+        auto words = gnc::categorize::search_words (text ? text : "");
+        if (words.empty () || std::find (searched.begin (), searched.end (), words) != searched.end ())
+            continue;
+        searched.push_back (words);
+        auto address = gnc::categorize::search_address (pattern, words);
+        gnc_launch_doclink (GTK_WINDOW (info->main_widget), address.c_str ());
+        if (searched.size () == most)
+            break;
+    }
+}
+
+/* Makes a business-name rule for the local categorizer from the selected rows: the words they share
+ * and their account, both of which the user can change. The rule goes into the settings, and every
+ * row it applies to gets its account at once. */
 static void
 gnc_gen_trans_make_rule_cb (GtkMenuItem *menuitem, GNCImportMainMatcher *info)
 {
@@ -1654,6 +1692,12 @@ gnc_gen_trans_view_popup_menu (GtkTreeView *treeview,
     add_menu_item (N_("Edit categorizer rules…"),
                    info->categorizer != nullptr,
                    G_CALLBACK (gnc_gen_trans_edit_rules_cb));
+
+    /* Translators: Menu entry, no full stop. It opens a web search for the selected transactions'
+     * payees in the web browser. */
+    add_menu_item (N_("Search the _web for the payee"),
+                   selected_rows != nullptr,
+                   G_CALLBACK (gnc_gen_trans_search_web_cb));
 
     gtk_menu_attach_to_widget (GTK_MENU (menu), GTK_WIDGET (treeview), NULL);
 

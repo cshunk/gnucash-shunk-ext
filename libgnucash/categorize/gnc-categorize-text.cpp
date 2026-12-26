@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <sstream>
 
 #include <glib.h>
 
@@ -114,6 +115,41 @@ joined (std::string_view text)
     std::string result;
     for (auto& token : tokens (text))
         result += token;
+    return result;
+}
+
+std::string
+search_words (std::string_view text)
+{
+    GString_ptr valid {g_utf8_make_valid (text.data (), text.size ()), g_free};
+    std::string result;
+    std::istringstream in {valid.get ()};
+    for (std::string word; in >> word;)
+    {
+        auto digits = std::count_if (word.begin (), word.end (), [] (char c) { return c >= '0' && c <= '9'; });
+        auto masked = word.find_first_of ("*#") != std::string::npos || word.find ("XX") != std::string::npos
+            || word.find ("xx") != std::string::npos;
+        if (digits >= 4 || (digits > 0 && masked))
+            continue;
+        auto first = word.find_first_not_of ("*#");
+        auto last = word.find_last_not_of ("*#");
+        if (first == std::string::npos)
+            continue;
+        word = word.substr (first, last - first + 1);
+        if (!result.empty ())
+            result += ' ';
+        result += word;
+    }
+    return result;
+}
+
+std::string
+search_address (const std::string& pattern, const std::string& words)
+{
+    GString_ptr escaped {g_uri_escape_string (words.c_str (), nullptr, FALSE), g_free};
+    auto result = pattern;
+    if (auto pos = result.find ("%s"); pos != std::string::npos)
+        result.replace (pos, 2, escaped.get ());
     return result;
 }
 

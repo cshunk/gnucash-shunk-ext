@@ -78,6 +78,7 @@ gnucash/gnome/dialog-job.c
 gnucash/gnome/dialog-lot-viewer.c
 gnucash/gnome/dialog-new-user.c
 gnucash/gnome/dialog-order.c
+gnucash/gnome/dialog-order-view.cpp
 gnucash/gnome/dialog-payment.c
 gnucash/gnome/dialog-price-edit-db.cpp
 gnucash/gnome/dialog-price-editor.c

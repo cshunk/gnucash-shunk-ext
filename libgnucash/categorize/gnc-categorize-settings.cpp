@@ -18,7 +18,7 @@
  * along with this program; if not, see                             *
  * <https://www.gnu.org/licenses/>                                  *
  *                                                                  *
- * Modified 2026-12-25: the "orders" settings.                      *
+ * Modified 2026-12-25: the "orders" and "search" settings.         *
 \********************************************************************/
 
 #include "gnc-categorize-settings.hpp"
@@ -105,6 +105,8 @@ public:
                 read_patterns (value);
             else if (key == "orders")
                 read_orders (value);
+            else if (key == "search")
+                read_search (value);
             else
                 problem (_("The setting “%s” isn't known, so it is ignored."), key.c_str ());
         }
@@ -194,6 +196,21 @@ private:
                     rules.push_back ({text, words, *full});
             }
         }
+    }
+
+    /** "https://…%s…" */
+    void read_search (const pt::ptree& value)
+    {
+        auto text = trimmed (value.data ());
+        auto web = text.rfind ("https://", 0) == 0 || text.rfind ("http://", 0) == 0;
+        if (!value.empty () || !web || text.find ("%s") == std::string::npos)
+        {
+            problem (_("“search” must be a web address starting with https:// and holding %%s where the "
+                       "words go, not “%s”. Using %s."),
+                     text.c_str (), m_result.settings.search.c_str ());
+            return;
+        }
+        m_result.settings.search = text;
     }
 
     /** { "days": n, "sellers": { name: ["word", …] or "word,…" } } */

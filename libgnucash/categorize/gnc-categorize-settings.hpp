@@ -19,7 +19,7 @@
  * <https://www.gnu.org/licenses/>                                  *
  *                                                                  *
  * Modified 2026-12-25: the "orders" settings, for matching card    *
- * charges to imported orders.                                      *
+ * charges to imported orders; the "search" setting.                *
 \********************************************************************/
 
 #ifndef GNC_CATEGORIZE_SETTINGS_HPP
@@ -93,7 +93,8 @@ struct Seller
  *        "keywords": { "Expenses:Weekly Expenses": "Walmart,Groceries" },
  *        "businesses": { "Expenses:Auto:Fuel": ["Shell Oil", "Exxon"] },
  *        "patterns": { "*AMZN*MKTP*": "Expenses:Shopping" },
- *        "orders": { "days": 5, "sellers": { "Amazon": ["Amazon", "AMZN"] } }
+ *        "orders": { "days": 5, "sellers": { "Amazon": ["Amazon", "AMZN"] } },
+ *        "search": "https://duckduckgo.com/?q=%s"
  *      }
  *
  *  Keywords and business names may be a list, or one text separated by commas. Every part is optional.
@@ -109,6 +110,8 @@ struct Settings
     int order_days = 5;
     /** The sellers whose charges are matched to orders; by default Amazon. */
     std::vector<Seller> sellers {{"Amazon", {"amazon", "amzn"}}};
+    /** The web address that searches for a payee's words, with "%s" where they go. */
+    std::string search = "https://www.google.com/search?q=%s";
     /** A checksum of the file, to tell when it has changed. Empty if there was no file. */
     std::string fingerprint;
 };

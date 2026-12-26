@@ -231,6 +231,33 @@ TEST (CategorizeSettings, sellers_of_orders)
     EXPECT_TRUE (loaded.settings.sellers.empty ());
 }
 
+TEST (CategorizeSettings, the_web_search)
+{
+    EXPECT_EQ (settings ("{}").search, "https://www.google.com/search?q=%s");
+    EXPECT_EQ (settings (R"({ "search": "https://duckduckgo.com/?q=%s" })").search, "https://duckduckgo.com/?q=%s");
+    auto loaded = read_settings (R"({ "search": "file:///etc/passwd?%s" })", accounts);
+    EXPECT_EQ (loaded.problems.size (), 1u);
+    EXPECT_EQ (loaded.settings.search, "https://www.google.com/search?q=%s");
+    EXPECT_EQ (read_settings (R"({ "search": "https://example.com/" })", accounts).problems.size (), 1u);
+}
+
+TEST (CategorizeText, search_words_leave_out_numbers_that_may_be_accounts)
+{
+    EXPECT_EQ (search_words ("POS PURCHASE 0457 CORNER MARKET ****1234"), "POS PURCHASE CORNER MARKET");
+    EXPECT_EQ (search_words ("Maple Bank XXXXXX5678 transfer"), "Maple Bank transfer");
+    EXPECT_EQ (search_words ("EXAMPLE STORE #12 ANYTOWN XX12"), "EXAMPLE STORE ANYTOWN");
+    // Short numbers that may be part of a name are kept, and so are letters that look masked.
+    EXPECT_EQ (search_words ("7-ELEVEN EXXON 24 HR"), "7-ELEVEN EXXON 24 HR");
+    EXPECT_EQ (search_words ("*SQ *COFFEE CART"), "SQ COFFEE CART");
+    EXPECT_EQ (search_words ("  "), "");
+}
+
+TEST (CategorizeText, search_addresses_encode_the_words)
+{
+    EXPECT_EQ (search_address ("https://www.google.com/search?q=%s", "CORNER MARKET & CAFE"),
+               "https://www.google.com/search?q=CORNER%20MARKET%20%26%20CAFE");
+}
+
 TEST (CategorizeSettings, reports_bad_json_with_its_line)
 {
     auto loaded = read_settings ("{\n  \"threshold\": 0.9,\n  oops\n}", accounts);

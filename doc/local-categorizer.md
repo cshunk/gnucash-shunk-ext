@@ -19,6 +19,14 @@ is added to your books until you click OK, and you can change any category first
 - A category you choose yourself is never replaced.
 - When you click OK, the categories you accepted are learned, for later imports.
 
+### Finding out who a payee is
+
+To find out who an unknown payee is, select its row (or several), right-click and choose **Search
+the web for the payee**. Your web browser opens a search for each payee's text, at most five at a
+time. Words that may be account or card numbers (with four digits or more, or masked, such as
+`****1234` or `XX12`) are left out, so they are never sent to the search engine. The search uses
+Google unless the settings file names another (see `search` below).
+
 ### Making a rule
 
 To say that a business always belongs in one account, select one or more of its transactions,
@@ -121,7 +129,8 @@ The file is JSON. Every part is optional. For example (all names made up):
   "orders": {
     "days": 5,
     "sellers": { "Amazon": ["Amazon", "AMZN"] }
-  }
+  },
+  "search": "https://duckduckgo.com/?q=%s"
 }
 ```
 
@@ -136,6 +145,8 @@ The file is JSON. Every part is optional. For example (all names made up):
   charge its order's payment may be, from 0 to 60 (5 if not given). **sellers** names each shop as
   its vendor is named in the book, with the words of its charges; a charge whose text has any of them
   is that shop's. Without it, Amazon's words are used, as above.
+- **search:** the web address that searches for a payee, with `%s` where its words go. It must start
+  with `https://` (or `http://`). Google's, `https://www.google.com/search?q=%s`, if not given.
 - **Accounts** are named by their full name, such as `Expenses:Auto:Fuel`, using your book's account
   separator. Just the account's own name, such as `Fuel`, also works if no other account has it.
 

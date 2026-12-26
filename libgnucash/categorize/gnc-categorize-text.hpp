@@ -53,6 +53,16 @@ std::string joined (std::string_view text);
  *  "shelloil" is found in the words of "SHELL OIL #12" and of "SHELLOIL 12", but not in "SHELLOILCAFE". */
 bool has_words (const std::vector<std::string>& tokens, const std::string& joined_words);
 
+/** The text to search the web for, to find out who a payee is: the text's words as written, without
+ *  those that may be account or card numbers (with four digits or more, or masked such as "XX12"),
+ *  so that they are never sent to a search engine: "POS PURCHASE 0457 CORNER MARKET ****1234" gives
+ *  "POS PURCHASE CORNER MARKET". */
+std::string search_words (std::string_view text);
+
+/** A web address that searches for the words: pattern with its "%s" replaced by the words, encoded
+ *  for an address. */
+std::string search_address (const std::string& pattern, const std::string& words);
+
 /** The number of characters (not bytes) in UTF-8 text. */
 std::size_t length (std::string_view text);
 

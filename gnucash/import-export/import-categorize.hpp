@@ -18,7 +18,8 @@
  * along with this program; if not, see                             *
  * <https://www.gnu.org/licenses/>                                  *
  *                                                                  *
- * Modified 2026-12-25: suggestions from imported orders.           *
+ * Modified 2026-12-25: suggestions from imported orders; the web    *
+ * search setting.                                                  *
 \********************************************************************/
 
 #ifndef IMPORT_CATEGORIZE_HPP
@@ -81,6 +82,9 @@ public:
 
     /** At or above this certainty a suggestion is used as it is; below it, it is doubtful. */
     double threshold () const { return m_settings.threshold; }
+
+    /** The web address that searches for a payee, with "%s" where its words go. */
+    const std::string& search_pattern () const { return m_settings.search; }
 
     ImportCategorizer (QofBook* book, gnc::categorize::Settings settings);
 
