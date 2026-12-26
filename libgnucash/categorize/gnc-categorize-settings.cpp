@@ -19,6 +19,7 @@
  * <https://www.gnu.org/licenses/>                                  *
  *                                                                  *
  * Modified 2026-12-25: the "orders" and "search" settings.         *
+ * Modified 2026-12-26: "%s" for messages, as clang asks.           *
 \********************************************************************/
 
 #include "gnc-categorize-settings.hpp"
@@ -218,7 +219,7 @@ private:
     {
         if (value.empty () && !trimmed (value.data ()).empty ())
         {
-            problem (_("“orders” should hold “days” and “sellers”."));
+            problem ("%s", _("“orders” should hold “days” and “sellers”."));
             return;
         }
         for (auto& [key, item] : value)
@@ -245,7 +246,7 @@ private:
     {
         if (value.empty () && !trimmed (value.data ()).empty ())
         {
-            problem (_("“sellers” should list sellers, each with the words of its charges."));
+            problem ("%s", _("“sellers” should list sellers, each with the words of its charges."));
             return;
         }
         std::vector<Seller> sellers;
@@ -278,7 +279,7 @@ private:
     {
         if (value.empty () && !trimmed (value.data ()).empty ())
         {
-            problem (_("“patterns” should list patterns, each with its account."));
+            problem ("%s", _("“patterns” should list patterns, each with its account."));
             return;
         }
         for (auto& [text, name] : value)

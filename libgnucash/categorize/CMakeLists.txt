@@ -1,6 +1,7 @@
 # CMakeLists.txt for libgnucash/categorize
 # Added 2026-12-24 for gnucash-shunk-ext: suggesting categories for imported transactions.
 # Changed 2026-12-25: adding rules to the settings.
+# Changed 2026-12-26: Boost's json library can be compiled from its headers.
 
 add_subdirectory(test)
 
@@ -25,10 +26,17 @@ set(categorize_SOURCES
   gnc-local-categorizer.cpp
 )
 
+if (NOT TARGET Boost::json)
+  list(APPEND categorize_SOURCES boost-json.cpp)
+endif()
+
 add_library(gnc-categorize ${categorize_SOURCES} ${categorize_HEADERS})
 # JSON is read with Boost's property_tree, which needs only Boost's headers, and rules are added
 # with Boost's json library, which keeps numbers and the order of the settings.
-target_link_libraries(gnc-categorize Boost::json PkgConfig::GLIB2)
+target_link_libraries(gnc-categorize PkgConfig::GLIB2)
+if (TARGET Boost::json)
+  target_link_libraries(gnc-categorize Boost::json)
+endif()
 if (LIBINTL_LIBRARY)
   target_link_libraries(gnc-categorize ${LIBINTL_LIBRARY})
 endif()
@@ -59,6 +67,6 @@ install(TARGETS gnc-categorize gnc-categorize-book
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
-set_local_dist(categorize_DIST_local CMakeLists.txt ${categorize_SOURCES} ${categorize_HEADERS}
+set_local_dist(categorize_DIST_local CMakeLists.txt boost-json.cpp ${categorize_SOURCES} ${categorize_HEADERS}
   ${categorize_book_SOURCES} ${categorize_book_HEADERS})
 set(categorize_DIST ${categorize_DIST_local} ${test_categorize_DIST} PARENT_SCOPE)

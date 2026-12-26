@@ -2,13 +2,14 @@
 """bundle-libraries.py <app> <build's install folder> <libraries' folder>
 
 Copies the libraries that the programs in the app use into it, makes them refer to each other inside the
-app, and signs everything. Written 2026-12-24 for gnucash-shunk-ext. GPL, version 2 or later.
+app, and signs all but the app's main program, which is signed with the app. Written 2026-12-24 for gnucash-shunk-ext. GPL, version 2 or later.
 """
 import os, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 
 app, inst, prefix = (os.path.realpath(path) for path in sys.argv[1:4])
 resources = app + "/Contents/Resources"
+main = app + "/Contents/MacOS/gnucash-shunk-ext"
 MAGIC = (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
 
 
@@ -64,7 +65,9 @@ def relocate(path):
             command += ["-delete_rpath", lines[index + 2].strip()[len("path "):].rsplit(" (offset", 1)[0]]
     if len(command) > 1:
         run(*command, path)
-    run("codesign", "--force", "--sign", "-", path)
+    # Signing the main program would also check the others, which may be changing at that moment.
+    if path != main:
+        run("codesign", "--force", "--sign", "-", path)
 
 
 with ThreadPoolExecutor(4) as pool:

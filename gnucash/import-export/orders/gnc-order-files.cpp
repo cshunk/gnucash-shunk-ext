@@ -17,6 +17,8 @@
  * You should have received a copy of the GNU General Public License*
  * along with this program; if not, see                             *
  * <https://www.gnu.org/licenses/>                                  *
+ *                                                                  *
+ * Modified 2026-12-26: keep an order's item names while reading.   *
 \********************************************************************/
 
 #include <config.h>
@@ -143,7 +145,8 @@ public:
             order.tax = parse_amount (cell (row, "tax"));
             order.refund = parse_amount (cell (row, "refund"));
             order.payments = parse_payments (cell (row, "payments"));
-            std::string_view names {cell (row, "items")};
+            auto items = cell (row, "items"); // Kept here, since names only points into it.
+            std::string_view names {items};
             while (!names.empty ())
             {
                 auto end = names.find (';');

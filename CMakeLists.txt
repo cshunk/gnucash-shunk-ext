@@ -1,5 +1,6 @@
 # CMakeLists.txt for GnuCash
 # Modified 2026-12-25 for gnucash-shunk-ext: Boost's json library, for the categorizer's settings.
+# Modified 2026-12-26: that library is optional; libgnucash/categorize can compile it from its headers.
 
 cmake_minimum_required (VERSION 4.0.0)
 
@@ -574,7 +575,8 @@ set (Boost_FIND_QUIETLY ON)
 if (NOT DEFINED ${BOOST_ROOT})
   set(BOOST_ROOT $ENV{BOOST_ROOT})
 endif()
-find_package(Boost 1.90.0  REQUIRED COMPONENTS atomic charconv chrono container date_time filesystem json locale program_options regex thread)
+find_package(Boost 1.90.0  REQUIRED COMPONENTS atomic charconv chrono container date_time filesystem locale program_options regex thread
+  OPTIONAL_COMPONENTS json)
 
 
 if (Boost_FOUND)
