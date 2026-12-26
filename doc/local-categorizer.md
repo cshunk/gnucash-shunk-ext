@@ -1,6 +1,6 @@
 # The local categorizer's settings file
 
-*gnucash-shunk-ext, 2026-12-24; updated 2026-12-25.* The local categorizer suggests categories for
+*gnucash-shunk-ext, 2026-12-24; updated 2026-12-26.* The local categorizer suggests categories for
 imported transactions on your own computer, without asking an online service. Turn it on in
 **Edit > Preferences > Import** (*Suggest categories with the local categorizer*), and choose your
 settings file there too (*Local categorizer settings file*). You can also measure how well it would do
@@ -18,6 +18,10 @@ is added to your books until you click OK, and you can change any category first
   GnuCash has no guess, or agrees with it.
 - A category you choose yourself is never replaced.
 - When you click OK, the categories you accepted are learned, for later imports.
+- Sorting by the *Additional Comments* column sorts by how sure each suggestion is, least sure
+  first, so the rows that need checking come together. A row without a suggestion counts as 0; one
+  whose category you chose, or that matches a transaction already in the book or isn't imported,
+  counts as 1.
 
 ### Finding out who a payee is
 
@@ -50,13 +54,21 @@ to gets its account at once, except those whose category you chose yourself; the
 as chosen by you. If the same words already meant another account, they are moved, since a business
 name means only one account. Adding a rule lays the settings file out afresh, keeping what it says.
 
+For a charge matched to an imported order, such as an Amazon order (see `orders.md`), the bank's text
+seldom says what was bought, so the dialog also offers **Words in an order item's name**, chosen
+first when every selected row was matched. Pick one of the order's items, shorten its name to the
+words that say what it is (for example "Example Protect"), and choose the account. Such a rule goes
+into `orders.items`. An item whose name contains its words goes to that account, unless the item
+already has one, and the charge is suggested the account of most of its order's items.
+
 ### Editing the rules
 
 **Tools > Categorizer Rules…** (also in the import window's right-click menu, as *Edit categorizer
 rules…*) shows all the rules of the settings in use: the file chosen in Preferences, or the book's
-copy if none is. Each rule is a business name, a keyword or a pattern, with its account. Search
-them, add, edit or delete them, and change the threshold. While you type a rule, the window shows
-how many of the book's past transactions it matches, and which accounts they went to.
+copy if none is. Each rule is a business name, a keyword, a pattern or an order item, with its
+account. Search them, add, edit or delete them, and change the threshold. While you type a rule, the
+window shows how many of the book's past transactions it matches, and which accounts they went to
+(for an order item rule, how many of the imported orders' items, by their accounts).
 
 **Save** checks the rules first: a rule needs a letter or digit and an account the book has, a
 business name or pattern can be listed only once, and a pattern can't match everything. Then it
@@ -128,7 +140,8 @@ The file is JSON. Every part is optional. For example (all names made up):
   },
   "orders": {
     "days": 5,
-    "sellers": { "Amazon": ["Amazon", "AMZN"] }
+    "sellers": { "Amazon": ["Amazon", "AMZN"] },
+    "items": { "Expenses:Subscriptions": ["Example Protect"] }
   },
   "search": "https://duckduckgo.com/?q=%s"
 }
@@ -144,7 +157,8 @@ The file is JSON. Every part is optional. For example (all names made up):
 - **orders:** for matching card charges to imported orders. **days** is how many days before a
   charge its order's payment may be, from 0 to 60 (5 if not given). **sellers** names each shop as
   its vendor is named in the book, with the words of its charges; a charge whose text has any of them
-  is that shop's. Without it, Amazon's words are used, as above.
+  is that shop's. Without it, Amazon's words are used, as above. **items** lists accounts, each with
+  the words of its order items' names, as **businesses** does; see *Making a rule* above.
 - **search:** the web address that searches for a payee, with `%s` where its words go. It must start
   with `https://` (or `http://`). Google's, `https://www.google.com/search?q=%s`, if not given.
 - **Accounts** are named by their full name, such as `Expenses:Auto:Fuel`, using your book's account

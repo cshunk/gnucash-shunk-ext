@@ -17,6 +17,8 @@
  * You should have received a copy of the GNU General Public License*
  * along with this program; if not, see                             *
  * <https://www.gnu.org/licenses/>                                  *
+ *                                                                  *
+ * Modified 2026-12-26: rules on the items of imported orders.      *
 \********************************************************************/
 
 #ifndef GNC_CATEGORIZE_RULES_HPP
@@ -57,14 +59,21 @@ struct RuleChange
 RuleChange add_business (const std::string& json, const std::string& name, const std::string& account,
                          const AccountNames& accounts);
 
-/* Editing all the rules at once, as the Categorizer Rules window does. */
-
 enum class RuleKind
 {
     business,
     keyword,
     pattern,
+    /** Words in the name of an imported order's item ("orders": {"items": …}). */
+    item,
 };
+
+/** As add_business, for a business name or for words in an order item's name (kind business or
+ *  item; the words of an item rule also mean only one account). */
+RuleChange add_rule_words (const std::string& json, RuleKind kind, const std::string& name,
+                           const std::string& account, const AccountNames& accounts);
+
+/* Editing all the rules at once, as the Categorizer Rules window does. */
 
 struct EditRule
 {
@@ -79,7 +88,7 @@ struct EditRule
 struct EditSettings
 {
     double threshold = 0.9;
-    /** Business names, keywords and patterns, in the order of the settings. */
+    /** Business names, keywords, patterns and order items, in the order of the settings. */
     std::vector<EditRule> rules;
 
     bool operator== (const EditSettings&) const = default;
@@ -95,8 +104,8 @@ EditSettings edit_settings (const std::string& json, const AccountNames& account
  *  name or pattern listed twice, a threshold outside (0, 1]. Empty if there are none. */
 std::vector<std::string> check_settings (const EditSettings& settings, const AccountNames& accounts);
 
-/** The settings text json with its threshold, business names, keywords and patterns replaced by
- *  these; everything else in it is kept. Accounts are written by their full names, and texts as
+/** The settings text json with its threshold, business names, keywords, patterns and order item
+ *  rules replaced by these; everything else in it is kept. Accounts are written by their full names, and texts as
  *  lists. Throws std::invalid_argument as edit_settings does. */
 std::string settings_json (const std::string& json, const EditSettings& settings);
 

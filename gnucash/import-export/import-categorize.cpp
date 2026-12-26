@@ -19,6 +19,8 @@
  * <https://www.gnu.org/licenses/>                                  *
  *                                                                  *
  * Modified 2026-12-25: suggestions from imported orders.           *
+ * Modified 2026-12-26: the window that shows an order; rules on    *
+ * the items of imported orders.                                    *
 \********************************************************************/
 
 #include <config.h>
@@ -64,7 +66,21 @@ settings_file ()
     return std::filesystem::path {std::u8string {utf8.begin (), utf8.end ()}};
 }
 
+ImportOrderViewer order_viewer = nullptr;
+
 } // namespace
+
+void
+set_import_order_viewer (ImportOrderViewer viewer)
+{
+    order_viewer = viewer;
+}
+
+ImportOrderViewer
+import_order_viewer ()
+{
+    return order_viewer;
+}
 
 std::filesystem::path
 categorizer_settings_file ()
@@ -173,6 +189,7 @@ ImportCategorizer::match_orders (GSList* infos)
             auto index = std::make_unique<ord::OrderIndex> (m_book, seller.name);
             if (index->payments ().empty ())
                 continue;
+            index->set_item_rules (m_settings.order_items);
             auto matches = ord::match_charges (charges, index->payments (), index->cards (), options);
             for (std::size_t i = 0; i < rows.size (); ++i)
                 if (matches[i])
@@ -282,18 +299,45 @@ ImportCategorizer::save ()
 }
 
 cat::AddRuleResult
-ImportCategorizer::add_rule (const std::string& name, Account* account)
+ImportCategorizer::add_rule (const std::string& name, Account* account, bool for_items)
 {
-    auto result = cat::add_business_rule (m_book, settings_file (), name, full_name (account));
+    auto result = cat::add_business_rule (m_book, settings_file (), name, full_name (account), for_items);
     if (!result.settings)
         return result;
     auto loaded = cat::read_settings (*result.settings, m_accounts);
     for (auto& problem : loaded.problems)
         PWARN ("Categorizer settings: %s", problem.c_str ());
-    m_settings = std::move (loaded.settings);
+    use_settings (std::move (loaded.settings));
+    return result;
+}
+
+void
+ImportCategorizer::use_settings (cat::Settings settings)
+{
+    m_settings = std::move (settings);
     // Each account's categorizer holds a copy of the settings, so they are made again when needed.
     m_by_account.clear ();
-    return result;
+    for (auto& index : m_orders)
+        index->set_item_rules (m_settings.order_items);
+}
+
+std::vector<std::string>
+ImportCategorizer::order_item_names (GNCImportTransInfo* info) const
+{
+    auto order = matched_order (info);
+    return order ? ord::item_names (order) : std::vector<std::string> {};
+}
+
+bool
+ImportCategorizer::item_rule_applies (const std::string& words, GNCImportTransInfo* info) const
+{
+    auto wanted = cat::joined (words);
+    if (wanted.empty ())
+        return false;
+    for (auto& name : order_item_names (info))
+        if (cat::has_words (cat::tokens (name), wanted))
+            return true;
+    return false;
 }
 
 void
@@ -308,8 +352,7 @@ ImportCategorizer::reload ()
             PWARN ("Categorizer settings: %s", problem.c_str ());
         settings = std::move (loaded.settings);
     }
-    m_settings = std::move (settings);
-    m_by_account.clear ();
+    use_settings (std::move (settings));
 }
 
 bool

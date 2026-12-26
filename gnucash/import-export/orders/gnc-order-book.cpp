@@ -336,7 +336,8 @@ find_order (QofBook* book, GncVendor* vendor, const std::string& id)
 }
 
 ImportSummary
-import_orders (QofBook* book, const OrderFile& file, gnc_commodity* currency)
+import_orders (QofBook* book, const OrderFile& file, gnc_commodity* currency,
+               const std::function<void ()>& tick)
 {
     ImportSummary summary;
     summary.problems = file.problems;
@@ -432,6 +433,8 @@ import_orders (QofBook* book, const OrderFile& file, gnc_commodity* currency)
             ++summary.updated;
         else
             ++summary.unchanged;
+        if (tick)
+            tick ();
     }
     return summary;
 }

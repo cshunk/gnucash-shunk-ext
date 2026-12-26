@@ -17,6 +17,8 @@
  * You should have received a copy of the GNU General Public License*
  * along with this program; if not, see                             *
  * <https://www.gnu.org/licenses/>                                  *
+ *                                                                  *
+ * Modified 2026-12-26: rules on the items of imported orders.      *
 \********************************************************************/
 
 #include <config.h>
@@ -39,6 +41,7 @@
 #include "gnc-categorize-settings.hpp"
 #include "gnc-categorize-text.hpp"
 #include "gnc-gui-query.h"
+#include "gnc-order-match.hpp"
 #include "gnc-ui.h"
 #include "import-categorize.hpp"
 
@@ -67,6 +70,8 @@ kind_label (cat::RuleKind kind)
         return _("Keyword");
     case cat::RuleKind::pattern:
         return _("Pattern");
+    case cat::RuleKind::item:
+        return _("Order item");
     default:
         return _("Business name");
     }
@@ -83,6 +88,10 @@ kind_help (cat::RuleKind kind)
     case cat::RuleKind::pattern:
         return _("A pattern matches part of the bank's text, ignoring spaces and capitals: * matches any text, "
                  "? one character, and [...] one of a set of characters, such as [0-9].");
+    case cat::RuleKind::item:
+        return _("An order item rule is for charges matched to imported orders, such as Amazon's: an item whose "
+                 "name contains its words, one after another, goes to that account, unless the item already has "
+                 "one. The charge gets the account of most of its order's items.");
     default:
         return _("A business name means one account: a transaction containing its words, one after another, "
                  "gets that account. Numbers count, so \"****1234 Bank\" can tell one of your accounts from "
@@ -130,6 +139,8 @@ struct RulesWindow
     cat::EditSettings original;
     cat::EditSettings edit;
     std::optional<std::vector<PastText>> past;
+    /** The imported orders' items, as their words and their account ("" if none yet). */
+    std::optional<std::vector<std::pair<std::vector<std::string>, std::string>>> items;
 
     GtkWidget* dialog = nullptr;
     GtkWidget* view = nullptr;
@@ -150,6 +161,27 @@ struct RulesWindow
             }
         }
         return *past;
+    }
+
+    const std::vector<std::pair<std::vector<std::string>, std::string>>& order_items ()
+    {
+        if (!items)
+        {
+            items.emplace ();
+            for (auto order : gnc::orders::imported_orders (book))
+                for (auto& item : gnc::orders::order_details (order).items)
+                {
+                    std::string account;
+                    if (item.account)
+                    {
+                        auto name = gnc_account_get_full_name (item.account);
+                        account = name;
+                        g_free (name);
+                    }
+                    items->emplace_back (cat::tokens (item.name), account);
+                }
+        }
+        return *items;
     }
 
     void refill ()
@@ -223,6 +255,17 @@ matches_text (RulesWindow& w, const cat::EditRule& rule)
         for (auto& past : w.past_texts ())
             if (pattern.found_in (past.stripped))
                 ++by_account[past.account], ++total;
+    }
+    else if (rule.kind == cat::RuleKind::item)
+    {
+        auto wanted = cat::joined (rule.text);
+        if (wanted.empty ())
+            return _("A rule needs at least one letter or digit.");
+        for (auto& [words, account] : w.order_items ())
+            if (cat::has_words (words, wanted))
+                ++by_account[account.empty () ? _("(no account yet)") : account], ++total;
+        if (total == 0)
+            return _("It matches none of the items of this book's imported orders.");
     }
     else
     {
@@ -303,7 +346,7 @@ edit_rule (RulesWindow& w, const cat::EditRule& start, bool adding)
 
     RuleDialog d {&w, gtk_combo_box_text_new (), gtk_entry_new (), gnc_account_sel_new (), gtk_label_new (nullptr),
                   gtk_label_new (nullptr)};
-    for (auto kind : {cat::RuleKind::business, cat::RuleKind::keyword, cat::RuleKind::pattern})
+    for (auto kind : {cat::RuleKind::business, cat::RuleKind::keyword, cat::RuleKind::pattern, cat::RuleKind::item})
         gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (d.kind), kind_label (kind));
     gtk_combo_box_set_active (GTK_COMBO_BOX (d.kind), static_cast<int> (start.kind));
     gtk_entry_set_text (GTK_ENTRY (d.text), start.text.c_str ());

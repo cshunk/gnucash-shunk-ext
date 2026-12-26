@@ -20,6 +20,8 @@
  *                                                                  *
  * Modified 2026-12-25: suggestions from imported orders; the web    *
  * search setting.                                                  *
+ * Modified 2026-12-26: the order a transaction was matched to;     *
+ * rules on the items of imported orders.                           *
 \********************************************************************/
 
 #ifndef IMPORT_CATEGORIZE_HPP
@@ -29,6 +31,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <gtk/gtk.h>
 
@@ -44,6 +47,12 @@ std::filesystem::path categorizer_settings_file ();
 
 /** The categorizer's settings for the book, whether or not the categorizer is turned on. */
 gnc::categorize::Settings categorizer_settings (QofBook* book);
+
+/** Opens an order in a window. The order window is in a library that the import window doesn't use,
+ *  so the Import Orders command registers it here when GnuCash starts. */
+using ImportOrderViewer = void (*) (GtkWindow* parent, GncOrder* order);
+void set_import_order_viewer (ImportOrderViewer viewer);
+ImportOrderViewer import_order_viewer ();
 
 /** The local categorizer, for one import. It suggests a category for each new transaction, and
  *  learns from the categories the user accepts. */
@@ -71,8 +80,15 @@ public:
     void save ();
 
     /** Adds a business-name rule to the settings (the file and the book's copy) and uses the new
-     *  settings from now on. */
-    gnc::categorize::AddRuleResult add_rule (const std::string& name, Account* account);
+     *  settings from now on. With for_items, the words are for the names of orders' items. */
+    gnc::categorize::AddRuleResult add_rule (const std::string& name, Account* account, bool for_items = false);
+
+    /** The names of the items of the order the transaction was matched to; none if it wasn't. */
+    std::vector<std::string> order_item_names (GNCImportTransInfo* info) const;
+
+    /** Whether an order item rule with these words would apply to an item of the transaction's
+     *  order. */
+    bool item_rule_applies (const std::string& words, GNCImportTransInfo* info) const;
 
     /** Reads the settings again, after they were edited. */
     void reload ();
@@ -86,10 +102,20 @@ public:
     /** The web address that searches for a payee, with "%s" where its words go. */
     const std::string& search_pattern () const { return m_settings.search; }
 
+    /** The order the transaction was matched to in this import, or null. */
+    GncOrder* matched_order (GNCImportTransInfo* info) const
+    {
+        auto it = m_order_matches.find (info);
+        return it == m_order_matches.end () ? nullptr : it->second.payment.order;
+    }
+
     ImportCategorizer (QofBook* book, gnc::categorize::Settings settings);
 
 private:
     gnc::categorize::LocalCategorizer& for_account (Account* account);
+
+    /** Uses new settings from now on, for the categorizers and the orders' item rules. */
+    void use_settings (gnc::categorize::Settings settings);
 
     QofBook* m_book;
     gnc::categorize::AccountNames m_accounts;

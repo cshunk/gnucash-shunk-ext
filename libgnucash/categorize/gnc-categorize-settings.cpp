@@ -20,6 +20,7 @@
  *                                                                  *
  * Modified 2026-12-25: the "orders" and "search" settings.         *
  * Modified 2026-12-26: "%s" for messages, as clang asks.           *
+ * Modified 2026-12-26: rules on the items of imported orders.      *
 \********************************************************************/
 
 #include "gnc-categorize-settings.hpp"
@@ -214,12 +215,12 @@ private:
         m_result.settings.search = text;
     }
 
-    /** { "days": n, "sellers": { name: ["word", …] or "word,…" } } */
+    /** { "days": n, "sellers": { name: ["word", …] or "word,…" }, "items": { account: [...] } } */
     void read_orders (const pt::ptree& value)
     {
         if (value.empty () && !trimmed (value.data ()).empty ())
         {
-            problem ("%s", _("“orders” should hold “days” and “sellers”."));
+            problem ("%s", _("“orders” should hold “days”, “sellers” and “items”."));
             return;
         }
         for (auto& [key, item] : value)
@@ -237,6 +238,8 @@ private:
             }
             else if (key == "sellers")
                 read_sellers (item);
+            else if (key == "items")
+                read_texts ("orders.items", item, m_result.settings.order_items);
             else
                 problem (_("The setting “%s” isn't known, so it is ignored."), ("orders." + key).c_str ());
         }

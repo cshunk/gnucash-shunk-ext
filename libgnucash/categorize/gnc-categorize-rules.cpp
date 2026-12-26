@@ -17,6 +17,8 @@
  * You should have received a copy of the GNU General Public License*
  * along with this program; if not, see                             *
  * <https://www.gnu.org/licenses/>                                  *
+ *                                                                  *
+ * Modified 2026-12-26: rules on the items of imported orders.      *
 \********************************************************************/
 
 #include <config.h>
@@ -291,9 +293,18 @@ RuleChange
 add_business (const std::string& text, const std::string& name, const std::string& account,
               const AccountNames& accounts)
 {
+    return add_rule_words (text, RuleKind::business, name, account, accounts);
+}
+
+RuleChange
+add_rule_words (const std::string& text, RuleKind kind, const std::string& name, const std::string& account,
+                const AccountNames& accounts)
+{
     auto wanted = joined (name);
     if (wanted.empty ())
         fail (_("A rule needs at least one letter or digit."));
+    if (kind != RuleKind::business && kind != RuleKind::item)
+        throw std::logic_error {"add_rule_words adds business names and order items only"};
 
     json::value root;
     if (text.find_first_not_of (" \t\r\n") == std::string::npos)
@@ -309,13 +320,24 @@ add_business (const std::string& text, const std::string& name, const std::strin
         if (!root.is_object ())
             fail (_("The categorizer settings should be a JSON object, so the rule wasn't added."));
     }
-    auto& settings = root.get_object ();
-    if (!settings.contains ("businesses"))
-        settings["businesses"] = json::object {};
-    auto& value = settings["businesses"];
+    auto* parent = &root.get_object ();
+    if (kind == RuleKind::item)
+    {
+        if (!parent->contains ("orders"))
+            (*parent)["orders"] = json::object {};
+        auto& orders = (*parent)["orders"];
+        if (!orders.is_object ())
+            fail (_("“orders” in the categorizer settings should hold its settings by name, so the rule "
+                    "wasn't added."));
+        parent = &orders.get_object ();
+    }
+    auto section = kind == RuleKind::item ? "items" : "businesses";
+    if (!parent->contains (section))
+        (*parent)[section] = json::object {};
+    auto& value = (*parent)[section];
     if (!value.is_object ())
-        fail (_("“businesses” in the categorizer settings should list accounts, each with its names, "
-                "so the rule wasn't added."));
+        fail (message (_("“%s” in the categorizer settings should list accounts, each with its words, "
+                         "so the rule wasn't added."), section));
     auto& businesses = value.get_object ();
 
     RuleChange change;
@@ -413,8 +435,26 @@ section_of (RuleKind kind)
         return "keywords";
     case RuleKind::pattern:
         return "patterns";
+    case RuleKind::item:
+        return "items";
     default:
         return "businesses";
+    }
+}
+
+/** Each account with its texts, as edit_settings reads a section of them. */
+void
+read_rule_texts (const json::value& section, RuleKind kind, const AccountNames& accounts,
+                 std::vector<EditRule>& rules)
+{
+    if (!section.is_object ())
+        return;
+    for (auto& member : section.get_object ())
+    {
+        std::string written {member.key ()};
+        auto account = accounts.find (written).value_or (written);
+        for (auto& name : names_of (member.value ()))
+            rules.push_back ({kind, name, account});
     }
 }
 
@@ -442,6 +482,13 @@ edit_settings (const std::string& text, const AccountNames& accounts)
             kind = RuleKind::keyword;
         else if (key == "patterns")
             kind = RuleKind::pattern;
+        else if (key == "orders")
+        {
+            if (section.value ().is_object ())
+                if (auto items = section.value ().get_object ().if_contains ("items"))
+                    read_rule_texts (*items, RuleKind::item, accounts, settings.rules);
+            continue;
+        }
         else
             continue;
         if (!section.value ().is_object ())
@@ -468,7 +515,7 @@ check_settings (const EditSettings& settings, const AccountNames& accounts)
     std::vector<std::string> problems;
     if (!(settings.threshold > 0 && settings.threshold <= 1))
         problems.push_back (_("The threshold should be above 0 and no more than 1."));
-    std::map<std::string, std::string> businesses, patterns;
+    std::map<std::string, std::string> businesses, patterns, items;
     for (auto& rule : settings.rules)
     {
         if (rule.kind == RuleKind::pattern ? Pattern {rule.text}.empty () : joined (rule.text).empty ())
@@ -485,12 +532,15 @@ check_settings (const EditSettings& settings, const AccountNames& accounts)
                                          rule.text.c_str (), rule.account.c_str ()));
         if (rule.kind == RuleKind::keyword)
             continue;
-        auto& seen = rule.kind == RuleKind::pattern ? patterns : businesses;
+        auto& seen = rule.kind == RuleKind::pattern ? patterns : rule.kind == RuleKind::item ? items : businesses;
         auto key = rule.kind == RuleKind::pattern ? rule.text : joined (rule.text);
         auto [it, added] = seen.emplace (key, rule.account);
         if (!added)
             problems.push_back (rule.kind == RuleKind::pattern
                                 ? message (_("The pattern “%s” is listed twice."), rule.text.c_str ())
+                                : rule.kind == RuleKind::item
+                                ? message (_("The order item words “%s” are listed twice. They can mean only one "
+                                             "account."), rule.text.c_str ())
                                 : message (_("The business name “%s” is listed twice. A business name can mean only "
                                              "one account."), rule.text.c_str ()));
     }
@@ -502,7 +552,7 @@ settings_json (const std::string& text, const EditSettings& settings)
 {
     auto root = settings_object (text);
     root["threshold"] = settings.threshold;
-    for (auto kind : {RuleKind::business, RuleKind::keyword, RuleKind::pattern})
+    for (auto kind : {RuleKind::business, RuleKind::keyword, RuleKind::pattern, RuleKind::item})
     {
         json::object section;
         for (auto& rule : settings.rules)
@@ -518,6 +568,31 @@ settings_json (const std::string& text, const EditSettings& settings)
             if (!list.is_array ())
                 list = json::array {};
             list.get_array ().emplace_back (rule.text);
+        }
+        if (kind == RuleKind::item)
+        {
+            // Kept inside "orders", beside its other settings.
+            auto orders = root.if_contains ("orders");
+            if (orders && !orders->is_object ())
+            {
+                if (section.empty ())
+                    continue;
+                fail (_("“orders” in the categorizer settings should hold its settings by name."));
+            }
+            if (section.empty ())
+            {
+                if (orders)
+                {
+                    orders->get_object ().erase ("items");
+                    if (orders->get_object ().empty ())
+                        root.erase ("orders");
+                }
+                continue;
+            }
+            if (!orders)
+                orders = &(root["orders"] = json::object {});
+            orders->get_object ()["items"] = std::move (section);
+            continue;
         }
         if (section.empty ())
             root.erase (section_of (kind));

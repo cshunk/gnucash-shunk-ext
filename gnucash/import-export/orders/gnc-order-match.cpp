@@ -475,6 +475,39 @@ record_account (GncOrder* order, Account* account)
     }
 }
 
+const cat::Rule*
+item_rule (const std::vector<cat::Rule>& rules, const std::string& name)
+{
+    if (rules.empty () || name.empty ())
+        return nullptr;
+    auto words = cat::tokens (name);
+    const cat::Rule* best = nullptr;
+    for (auto& rule : rules)
+        if (cat::has_words (words, rule.joined) && (!best || rule.joined.size () > best->joined.size ()))
+            best = &rule;
+    return best;
+}
+
+std::vector<std::string>
+item_names (GncOrder* order)
+{
+    std::vector<std::string> names;
+    for (auto entry : entries_of (order))
+        if (auto name = gncEntryGetDescription (entry); name && *name)
+            names.emplace_back (name);
+    return names;
+}
+
+void
+OrderIndex::set_item_rules (const std::vector<cat::Rule>& rules)
+{
+    m_item_rules.clear ();
+    auto root = gnc_book_get_root_account (m_book);
+    for (auto& rule : rules)
+        if (auto account = gnc_account_lookup_by_full_name (root, rule.account.c_str ()))
+            m_item_rules.emplace_back (rule, account);
+}
+
 OrderIndex::OrderIndex (QofBook* book, const std::string& seller) : m_book {book}, m_seller {seller}
 {
     auto vendor = find_vendor (book, seller);
@@ -581,13 +614,17 @@ OrderIndex::suggest (const OpenPayment& payment) const
             return refund;
 
     // Each item's account, how sure, and its weight: its price if every item has one, else 1.
-    struct Guess { std::string name; Account* account; double certainty; double weight; };
+    struct Guess { std::string name; Account* account; double certainty; double weight; std::string rule; };
     std::vector<Guess> guesses;
     auto all_priced = true;
+    // The item rules, as Rules, and the account of each.
+    std::vector<cat::Rule> rules;
+    for (auto& [rule, account] : m_item_rules)
+        rules.push_back (rule);
     for (auto entry : entries_of (payment.order))
     {
         auto inst = QOF_INSTANCE (entry);
-        Guess guess {gncEntryGetDescription (entry) ? gncEntryGetDescription (entry) : "", nullptr, 0, 0};
+        Guess guess {gncEntryGetDescription (entry) ? gncEntryGetDescription (entry) : "", nullptr, 0, 0, {}};
         if (auto total = amount_of (inst, item_path ("total-price")); total && *total > 0)
             guess.weight = *total;
         else if (auto price = gncEntryGetBillPrice (entry); !gnc_numeric_zero_p (price))
@@ -597,6 +634,12 @@ OrderIndex::suggest (const OpenPayment& payment) const
 
         if (auto account = gncEntryGetBillAccount (entry))
             guess.account = account, guess.certainty = 1;
+        else if (auto rule = item_rule (rules, guess.name))
+        {
+            guess.account = m_item_rules[rule - rules.data ()].second;
+            guess.certainty = 1;
+            guess.rule = rule->text;
+        }
         else
         {
             auto learned = [&guess](const std::map<std::string, std::map<Account*, int>>& table,
@@ -620,6 +663,7 @@ OrderIndex::suggest (const OpenPayment& payment) const
     double total_weight = 0;
     std::map<Account*, double> scores;
     std::map<Account*, std::vector<std::string>> names;
+    std::map<Account*, std::string> rule_of;
     for (auto& guess : guesses)
     {
         auto weight = all_priced ? guess.weight : 1.0;
@@ -628,6 +672,8 @@ OrderIndex::suggest (const OpenPayment& payment) const
         {
             scores[guess.account] += weight * guess.certainty;
             names[guess.account].push_back (guess.name);
+            if (!guess.rule.empty ())
+                rule_of.emplace (guess.account, guess.rule);
         }
     }
     if (scores.empty () || total_weight <= 0)
@@ -653,6 +699,8 @@ OrderIndex::suggest (const OpenPayment& payment) const
     else
         suggestion.reason = format (_("%s order %s: %s"), m_seller.c_str (), gncOrderGetID (payment.order),
                                     items.c_str ());
+    if (auto rule = rule_of.find (best->first); rule != rule_of.end ())
+        suggestion.reason += format (_(" (by the order item rule “%s”)"), rule->second.c_str ());
     return suggestion;
 }
 
@@ -749,9 +797,11 @@ imported_orders (QofBook* book)
 
 int
 link_existing (QofBook* book, const std::string& seller, const std::vector<std::string>& words,
-               const MatchOptions& options)
+               const MatchOptions& options, const std::function<void ()>& tick)
 {
+    auto tick_now = [&tick] { if (tick) tick (); };
     OrderIndex index {book, seller};
+    tick_now ();
     if (index.payments ().empty ())
         return 0;
     auto first = index.payments ().front ().date, last = first;
@@ -765,10 +815,14 @@ link_existing (QofBook* book, const std::string& seller, const std::vector<std::
         time64 first, latest;
         std::vector<Transaction*> trans;
         std::vector<Charge> charges;
-    } found {&words, first, latest, {}, {}};
+        const std::function<void ()>* tick;
+        int seen = 0;
+    } found {&words, first, latest, {}, {}, &tick};
     qof_collection_foreach (qof_book_get_collection (book, GNC_ID_TRANS),
                             [](QofInstance* inst, gpointer data) {
                                 auto f = static_cast<Found*> (data);
+                                if (++f->seen % 500 == 0 && *f->tick)
+                                    (*f->tick) ();
                                 auto trans = GNC_TRANSACTION (inst);
                                 auto date = xaccTransGetDate (trans);
                                 if (date < f->first || date > f->latest || linked_order (trans))
@@ -796,12 +850,15 @@ link_existing (QofBook* book, const std::string& seller, const std::vector<std::
     for (auto i : order)
         trans.push_back (found.trans[i]), charges.push_back (found.charges[i]);
 
+    tick_now ();
     auto matches = match_charges (charges, index.payments (), index.cards (), options);
+    tick_now ();
     int linked = 0;
     for (std::size_t i = 0; i < matches.size (); ++i)
     {
         if (!matches[i])
             continue;
+        tick_now ();
         auto& payment = index.payments ()[matches[i]->payment];
         link_charge (trans[i], charges[i], payment);
         if (payment.index >= 0)

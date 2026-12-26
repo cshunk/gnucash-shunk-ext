@@ -1,6 +1,6 @@
 # Importing orders
 
-*Added 2026-12-25 for gnucash-shunk-ext.*
+*Added 2026-12-25 for gnucash-shunk-ext; updated 2026-12-26.*
 
 A card charge from an online shop says nothing about what was bought. The order it paid for does, so
 GnuCash can import orders and keep them in the book, for the categorizer to use. Orders move no
@@ -10,7 +10,7 @@ money: they change no balance and no report.
 
 Choose **File > Import > Import Orders…** and select one or more order files. GnuCash reads the
 format from the columns, imports the orders, and says how many were added, updated or already up to
-date.
+date. A year of orders can take a minute; a small window shows each step while it works.
 
 The formats read so far are the two CSV tables of the Chrome extension *Amazon Order History
 Reporter*:
@@ -50,7 +50,8 @@ one. Choosing an order shows below it:
 - the charges linked to it; double-click one to open it in its account's register.
 
 In a register, a transaction linked to an order has **View Order** in its Transaction menu and its
-right-click menu, which opens the window at that order.
+right-click menu, which opens the window at that order. So does a transaction in the import window
+that was matched to an order, in its right-click menu.
 
 Nothing can be changed in the window. It follows changes to orders and transactions while it is
 open, and closes with the book.
@@ -77,11 +78,18 @@ Matching happens in two places:
   each charge's category is given to its order's items that have no account yet. The summary says how
   many were linked. This only adds links: no transaction is changed.
 - **In the import window,** new charges are matched to their orders, all together. Each is suggested
-  the account of its order's items, with the order as the reason. Items without an account are
+  the account of its order's items, with the order as the reason. Items without an account go to the
+  account of an *order item rule* whose words are in their name, if there is one; otherwise they are
   guessed from earlier items with the same ASIN or name, else the same Amazon category, else a
   broader one. If the items go to several accounts, the one with the largest share is suggested, as
   doubtful. When you accept the import, the charge is linked to its order and its category is given
   to the order's items that have none, so later orders of the same things are suggested better.
+
+An order item rule says that items whose name contains some words go to one account, such as
+"Example Protect" for a subscriptions account, whatever the charge's own text says. Make one from
+the import window: right-click a charge matched to an order, choose **Make a categorizer rule…**,
+then **Words in an order item's name**, pick the item and shorten its name to the words that say
+what it is. They are kept in the settings file as `orders.items` (see `local-categorizer.md`).
 
 A charge and its order are linked both ways (slots under `gnucash-shunk-ext`: `order/pays`,
 `order/payment` and `order/amount` on the transaction, `paid-by/<transaction>` on the order), so a

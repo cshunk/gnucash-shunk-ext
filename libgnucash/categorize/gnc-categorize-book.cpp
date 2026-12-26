@@ -339,7 +339,7 @@ sync_settings (QofBook* book, const std::filesystem::path& file)
 
 AddRuleResult
 add_business_rule (QofBook* book, const std::filesystem::path& file, const std::string& name,
-                   const std::string& account)
+                   const std::string& account, bool for_items)
 {
     AddRuleResult result;
     auto synced = sync_settings (book, file);
@@ -347,7 +347,8 @@ add_business_rule (QofBook* book, const std::filesystem::path& file, const std::
     try
     {
         AccountNames accounts {account_names (book), account_separator ()};
-        change = add_business (synced.settings.value_or (std::string {}), name, account, accounts);
+        change = add_rule_words (synced.settings.value_or (std::string {}),
+                                 for_items ? RuleKind::item : RuleKind::business, name, account, accounts);
     }
     catch (const std::invalid_argument& error)
     {

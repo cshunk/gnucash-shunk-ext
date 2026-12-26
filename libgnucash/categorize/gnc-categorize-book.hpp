@@ -112,9 +112,10 @@ struct AddRuleResult
 
 /** Adds a business-name rule (see add_business) to the settings, which are first brought into step
  *  with sync_settings. The settings file is written if there is a path, and the book's copy follows
- *  it; with an empty path only the book's copy is changed. */
+ *  it; with an empty path only the book's copy is changed. With for_items, the words are for the
+ *  names of imported orders' items instead (see add_rule_words). */
 AddRuleResult add_business_rule (QofBook* book, const std::filesystem::path& file, const std::string& name,
-                                 const std::string& account);
+                                 const std::string& account, bool for_items = false);
 
 struct SaveResult
 {

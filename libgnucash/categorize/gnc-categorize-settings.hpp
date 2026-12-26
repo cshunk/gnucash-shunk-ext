@@ -20,6 +20,7 @@
  *                                                                  *
  * Modified 2026-12-25: the "orders" settings, for matching card    *
  * charges to imported orders; the "search" setting.                *
+ * Modified 2026-12-26: rules on the items of imported orders.      *
 \********************************************************************/
 
 #ifndef GNC_CATEGORIZE_SETTINGS_HPP
@@ -93,7 +94,8 @@ struct Seller
  *        "keywords": { "Expenses:Weekly Expenses": "Walmart,Groceries" },
  *        "businesses": { "Expenses:Auto:Fuel": ["Shell Oil", "Exxon"] },
  *        "patterns": { "*AMZN*MKTP*": "Expenses:Shopping" },
- *        "orders": { "days": 5, "sellers": { "Amazon": ["Amazon", "AMZN"] } },
+ *        "orders": { "days": 5, "sellers": { "Amazon": ["Amazon", "AMZN"] },
+ *                    "items": { "Expenses:Subscriptions": ["Example Protect"] } },
  *        "search": "https://duckduckgo.com/?q=%s"
  *      }
  *
@@ -110,6 +112,8 @@ struct Settings
     int order_days = 5;
     /** The sellers whose charges are matched to orders; by default Amazon. */
     std::vector<Seller> sellers {{"Amazon", {"amazon", "amzn"}}};
+    /** Words in the name of an imported order's item, each with the account the item goes to. */
+    std::vector<Rule> order_items;
     /** The web address that searches for a payee's words, with "%s" where they go. */
     std::string search = "https://www.google.com/search?q=%s";
     /** A checksum of the file, to tell when it has changed. Empty if there was no file. */

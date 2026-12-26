@@ -500,6 +500,74 @@ TEST (CategorizeEdit, rules_are_written_back_keeping_the_rest)
     EXPECT_EQ (settings_json (json, edit).find ("businesses"), std::string::npos);
 }
 
+// Rules on the items of imported orders
+
+TEST (CategorizeOrderItems, item_rules_are_read_inside_orders)
+{
+    auto s = settings (R"({ "orders": { "days": 3, "items": { "Expenses:Shopping": ["Example Protect"],
+                                                                "Dining": "Coffee Beans, Tea" } } })");
+    EXPECT_EQ (s.order_days, 3);
+    ASSERT_EQ (s.order_items.size (), 3u);
+    EXPECT_EQ (s.order_items[0].text, "Example Protect");
+    EXPECT_EQ (s.order_items[0].joined, "exampleprotect");
+    EXPECT_EQ (s.order_items[0].account, "Expenses:Shopping");
+    EXPECT_EQ (s.order_items[2].account, "Expenses:Dining");
+    // Item rules aren't business names.
+    EXPECT_TRUE (s.businesses.empty ());
+}
+
+TEST (CategorizeOrderItems, an_item_rule_is_added_beside_the_other_order_settings)
+{
+    auto json = R"({"version": 1, "orders": {"days": 7, "sellers": {"Example Store": ["EXST"]}},
+                    "businesses": {"Fuel": ["Shell Oil"]}})";
+    auto change = add_rule_words (json, RuleKind::item, "Example Protect", "Expenses:Shopping", accounts);
+    auto read = settings (change.json);
+    EXPECT_EQ (read.order_days, 7);
+    ASSERT_EQ (read.sellers.size (), 1u);
+    ASSERT_EQ (read.order_items.size (), 1u);
+    EXPECT_EQ (read.order_items[0].text, "Example Protect");
+    EXPECT_EQ (read.businesses.size (), 1u);
+    // In settings without "orders", it is made.
+    read = settings (add_rule_words ("{}", RuleKind::item, "Tea", "Expenses:Dining", accounts).json);
+    ASSERT_EQ (read.order_items.size (), 1u);
+    EXPECT_EQ (read.order_items[0].account, "Expenses:Dining");
+    // The words mean one account, as a business name does.
+    change = add_rule_words (change.json, RuleKind::item, "example protect", "Expenses:Dining", accounts);
+    EXPECT_EQ (change.moved_from, (std::vector<std::string> {"Expenses:Shopping"}));
+    EXPECT_THROW (add_rule_words (R"({"orders": 5})", RuleKind::item, "Tea", "Expenses:Dining", accounts),
+                  std::invalid_argument);
+}
+
+TEST (CategorizeOrderItems, item_rules_are_edited_and_written_back_into_orders)
+{
+    auto json = R"({"orders": {"days": 7, "items": {"Shopping": "Example Protect"}},
+                    "businesses": {"Fuel": "Shell Oil"}})";
+    auto edit = edit_settings (json, accounts);
+    using K = RuleKind;
+    EXPECT_EQ (edit.rules, (std::vector<EditRule> {{K::item, "Example Protect", "Expenses:Shopping"},
+                                                   {K::business, "Shell Oil", "Expenses:Auto:Fuel"}}));
+    // Listed twice for different accounts is a mistake, but the same words may be an item rule and a
+    // business name.
+    auto twice = edit;
+    twice.rules.push_back ({K::item, "EXAMPLE PROTECT", "Expenses:Dining"});
+    twice.rules.push_back ({K::business, "Example Protect", "Expenses:Dining"});
+    EXPECT_EQ (check_settings (twice, accounts).size (), 1u);
+
+    edit.rules.push_back ({K::item, "Tea", "Expenses:Dining"});
+    auto written = settings_json (json, edit);
+    auto read = settings (written);
+    EXPECT_EQ (read.order_days, 7);
+    ASSERT_EQ (read.order_items.size (), 2u);
+    EXPECT_EQ (read.order_items[1].text, "Tea");
+    EXPECT_EQ (settings_json (written, edit_settings (written, accounts)), written);
+    // Without item rules, "items" goes, and "orders" too when nothing is left in it.
+    edit.rules = {{K::business, "Shell Oil", "Expenses:Auto:Fuel"}};
+    EXPECT_EQ (settings_json (json, edit).find ("items"), std::string::npos);
+    EXPECT_NE (settings_json (json, edit).find ("\"days\": 7"), std::string::npos);
+    EXPECT_EQ (settings_json (R"({"orders": {"items": {"Shopping": "Tea"}}})", edit).find ("orders"),
+               std::string::npos);
+}
+
 // Keeping the file and the book's copy in step
 
 TEST (CategorizeSync, nothing_anywhere)

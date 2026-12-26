@@ -42,6 +42,7 @@
 #ifndef GNC_ORDER_MATCH_HPP
 #define GNC_ORDER_MATCH_HPP
 
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -49,6 +50,7 @@
 #include <vector>
 
 #include "gnc-order-files.hpp"
+#include "gnc-categorize-settings.hpp"
 
 #include <Account.h>
 #include <Split.h>
@@ -132,6 +134,13 @@ void link_charge (Transaction* trans, const Charge& charge, const OpenPayment& p
 /** Gives the account to the order's items that have none. */
 void record_account (GncOrder* order, Account* account);
 
+/** The rule whose words are found, as whole words, in an item's name; the longest if several are.
+ *  Null if none is. */
+const gnc::categorize::Rule* item_rule (const std::vector<gnc::categorize::Rule>& rules, const std::string& name);
+
+/** The names of the order's items, in their order. */
+std::vector<std::string> item_names (GncOrder* order);
+
 struct OrderSuggestion
 {
     Account* account = nullptr;
@@ -156,6 +165,11 @@ public:
      *  account its purchase went to. */
     std::optional<OrderSuggestion> suggest (const OpenPayment& payment) const;
 
+    /** The rules on items' names (the settings' order_items). An item with no account of its own
+     *  goes to its rule's account, if one applies, before what was learned from earlier orders.
+     *  Rules for accounts the book doesn't have are left out. */
+    void set_item_rules (const std::vector<gnc::categorize::Rule>& rules);
+
 private:
     struct Learned
     {
@@ -167,6 +181,7 @@ private:
     std::vector<OpenPayment> m_payments;
     CardAccounts m_cards;
     Learned m_learned;
+    std::vector<std::pair<gnc::categorize::Rule, Account*>> m_item_rules;
 
     std::optional<OrderSuggestion> suggest_refund (GncOrder* order) const;
 };
@@ -223,9 +238,10 @@ OrderDetails order_details (GncOrder* order);
 std::vector<GncOrder*> imported_orders (QofBook* book);
 
 /** Links the seller's orders to matching charges already in the book that aren't linked yet, and
- *  records each linked charge's category on its order's items. Returns how many were linked. */
+ *  records each linked charge's category on its order's items. Returns how many were linked. If
+ *  given, tick is called now and then, so that a window can show that it is still going. */
 int link_existing (QofBook* book, const std::string& seller, const std::vector<std::string>& words,
-                   const MatchOptions& options);
+                   const MatchOptions& options, const std::function<void ()>& tick = {});
 
 } // namespace gnc::orders
 

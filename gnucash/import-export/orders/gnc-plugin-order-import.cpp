@@ -34,6 +34,7 @@
 #include "dialog-order-view.hpp"
 
 #include "dialog-utils.h"
+#include "gnc-component-manager.h"
 #include "gnc-file.h"
 #include "gnc-gui-query.h"
 #include "gnc-main-window.h"
@@ -99,6 +100,10 @@ void
 gnc_plugin_order_import_create_plugin (void)
 {
     gnc_plugin_manager_add_plugin (gnc_plugin_manager_get (), gnc_plugin_order_import_new ());
+    // So that the import window can show the order a transaction was matched to.
+    set_import_order_viewer ([](GtkWindow* parent, GncOrder* order) {
+        gnc_order_view_open (parent, gnc_get_current_book (), order);
+    });
 }
 
 static void
@@ -114,6 +119,77 @@ gnc_plugin_order_view_cmd (GSimpleAction *simple, GVariant *parameter, gpointer 
     auto data = static_cast<GncMainWindowActionData *> (user_data);
     gnc_order_view_open (GTK_WINDOW (data->window), gnc_get_current_book (), nullptr);
 }
+
+namespace
+{
+
+/* A small window that shows the import is still going: a message for each step and a moving bar.
+ * It is modal, since the main window is drawn again while the import goes on. */
+class Progress
+{
+public:
+    explicit Progress (GtkWindow* parent)
+    {
+        m_window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+        gtk_window_set_title (GTK_WINDOW (m_window), _("Importing Orders"));
+        gtk_window_set_transient_for (GTK_WINDOW (m_window), parent);
+        gtk_window_set_modal (GTK_WINDOW (m_window), true);
+        gtk_window_set_position (GTK_WINDOW (m_window), GTK_WIN_POS_CENTER_ON_PARENT);
+        gtk_window_set_resizable (GTK_WINDOW (m_window), false);
+        gtk_window_set_deletable (GTK_WINDOW (m_window), false);
+        g_signal_connect (m_window, "delete-event", G_CALLBACK (gtk_true), nullptr);
+        auto box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
+        gtk_container_set_border_width (GTK_CONTAINER (box), 18);
+        gtk_container_add (GTK_CONTAINER (m_window), box);
+        m_label = gtk_label_new (_("Importing orders…"));
+        gtk_label_set_xalign (GTK_LABEL (m_label), 0);
+        gtk_label_set_width_chars (GTK_LABEL (m_label), 45);
+        gtk_box_pack_start (GTK_BOX (box), m_label, false, false, 0);
+        m_bar = gtk_progress_bar_new ();
+        gtk_progress_bar_set_pulse_step (GTK_PROGRESS_BAR (m_bar), 0.05);
+        gtk_box_pack_start (GTK_BOX (box), m_bar, false, false, 0);
+        gtk_widget_show_all (m_window);
+        tick (true);
+    }
+    ~Progress () { gtk_widget_destroy (m_window); }
+    Progress (const Progress&) = delete;
+    Progress& operator= (const Progress&) = delete;
+
+    void step (const std::string& text)
+    {
+        gtk_label_set_text (GTK_LABEL (m_label), text.c_str ());
+        tick (true);
+    }
+
+    /** Moves the bar and draws the windows, at most ten times a second. */
+    void tick (bool now = false)
+    {
+        auto time = g_get_monotonic_time ();
+        if (!now && time - m_last < 100000)
+            return;
+        m_last = time;
+        gtk_progress_bar_pulse (GTK_PROGRESS_BAR (m_bar));
+        while (gtk_events_pending ())
+            gtk_main_iteration ();
+    }
+
+private:
+    GtkWidget* m_window;
+    GtkWidget* m_label;
+    GtkWidget* m_bar;
+    gint64 m_last = 0;
+};
+
+std::string
+format_text (const char* format, const char* value)
+{
+    auto text = g_strdup_printf (format, value);
+    std::string result {text};
+    g_free (text);
+    return result;
+}
+
+} // namespace
 
 void
 gnc_order_import_files (GtkWindow *parent)
@@ -138,44 +214,55 @@ gnc_order_import_files (GtkWindow *parent)
     gnc::orders::ImportSummary summary;
     std::string failures;
     std::set<std::string> sellers;
-    for (auto node = files; node; node = node->next)
     {
-        auto name = static_cast<char *> (node->data);
-        try
+        Progress progress {parent};
+        auto tick = [&progress] { progress.tick (); };
+        // The other windows are brought up to date once, at the end, not after every order.
+        gnc_suspend_gui_refresh ();
+        for (auto node = files; node; node = node->next)
         {
-            // GLib's file names are UTF-8.
-            std::filesystem::path path {std::u8string {reinterpret_cast<const char8_t *> (name)}};
-            auto file = gnc::orders::read_order_file (path);
-            PINFO ("%s: %s, %zu orders", name, file.format.c_str (), file.orders.size ());
-            summary += gnc::orders::import_orders (book, file, gnc_default_currency ());
-            sellers.insert (file.seller);
-        }
-        catch (const std::exception &error)
-        {
+            auto name = static_cast<char *> (node->data);
             auto base = g_path_get_basename (name);
-            failures += std::string {base} + ": " + error.what () + "\n";
+            try
+            {
+                progress.step (format_text (_("Reading %s…"), base));
+                // GLib's file names are UTF-8.
+                std::filesystem::path path {std::u8string {reinterpret_cast<const char8_t *> (name)}};
+                auto file = gnc::orders::read_order_file (path);
+                PINFO ("%s: %s, %zu orders", name, file.format.c_str (), file.orders.size ());
+                progress.step (format_text (_("Adding the orders from %s…"), base));
+                summary += gnc::orders::import_orders (book, file, gnc_default_currency (), tick);
+                sellers.insert (file.seller);
+            }
+            catch (const std::exception &error)
+            {
+                failures += std::string {base} + ": " + error.what () + "\n";
+            }
             g_free (base);
         }
+
+        // Charges already in the book are linked to the orders they paid.
+        if (!sellers.empty ())
+        {
+            try
+            {
+                progress.step (_("Linking the orders to charges in the book…"));
+                auto settings = categorizer_settings (book);
+                gnc::orders::MatchOptions options;
+                options.days = settings.order_days;
+                for (auto& seller : settings.sellers)
+                    if (sellers.contains (seller.name))
+                        summary.linked += gnc::orders::link_existing (book, seller.name, seller.words, options, tick);
+            }
+            catch (const std::exception &error)
+            {
+                failures += std::string {_("Linking the orders to charges in the book failed: ")} + error.what () + "\n";
+            }
+        }
+        progress.step (_("Updating the windows…"));
+        gnc_resume_gui_refresh ();
     }
     g_slist_free_full (files, g_free);
-
-    // Charges already in the book are linked to the orders they paid.
-    if (!sellers.empty ())
-    {
-        try
-        {
-            auto settings = categorizer_settings (book);
-            gnc::orders::MatchOptions options;
-            options.days = settings.order_days;
-            for (auto& seller : settings.sellers)
-                if (sellers.contains (seller.name))
-                    summary.linked += gnc::orders::link_existing (book, seller.name, seller.words, options);
-        }
-        catch (const std::exception &error)
-        {
-            failures += std::string {_("Linking the orders to charges in the book failed: ")} + error.what () + "\n";
-        }
-    }
 
     auto text = summary.text ();
     if (!failures.empty ())

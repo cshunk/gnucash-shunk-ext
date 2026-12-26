@@ -36,6 +36,7 @@
 #ifndef GNC_ORDER_BOOK_HPP
 #define GNC_ORDER_BOOK_HPP
 
+#include <functional>
 #include <set>
 #include <string>
 #include <vector>
@@ -71,8 +72,10 @@ struct ImportSummary
 };
 
 /** Puts a file's orders into the book, adding, updating or leaving each. The seller's vendor is
- *  made, with this currency, if the book has none of that name. */
-ImportSummary import_orders (QofBook* book, const OrderFile& file, gnc_commodity* currency);
+ *  made, with this currency, if the book has none of that name. If given, tick is called after each
+ *  order, so that a window can show that the import is still going. */
+ImportSummary import_orders (QofBook* book, const OrderFile& file, gnc_commodity* currency,
+                             const std::function<void ()>& tick = {});
 
 /** The vendor of this name, or nullptr. */
 GncVendor* find_vendor (QofBook* book, const std::string& name);

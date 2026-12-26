@@ -346,6 +346,48 @@ TEST_F (OrderLinks, an_order_suggests_its_items_account)
     EXPECT_FALSE (index.suggest (*open_payment (index, order ("000-0000002-0000002"), 1)));
 }
 
+TEST_F (OrderLinks, an_item_rule_comes_before_what_was_learned)
+{
+    charge ("AMZN Mktp US", 5120, day (2), m_pets);
+    link ();
+    OrderIndex index {m_book, "Amazon"};
+    index.set_item_rules ({{"Dog Food", "dogfood", "Household"}, {"Food", "food", "Pets"},
+                           {"Cat Toy", "cattoy", "Expenses:Nothing"}});
+
+    // The longest rule found wins, and the rule's words appear in the reason.
+    auto ruled = index.suggest (*open_payment (index, order ("000-0000003-0000003"), 0));
+    ASSERT_TRUE (ruled);
+    EXPECT_EQ (ruled->account, m_home);
+    EXPECT_DOUBLE_EQ (ruled->certainty, 1.0);
+    EXPECT_NE (ruled->reason.find ("Dog Food"), std::string::npos) << ruled->reason;
+
+    // An item that already has its account keeps it.
+    OpenPayment paid;
+    paid.order = order ("000-0000001-0000001");
+    EXPECT_EQ (index.suggest (paid)->account, m_pets);
+
+    // Rules that apply to none of an item's words change nothing.
+    index.set_item_rules ({{"Cat Toy", "cattoy", "Household"}});
+    EXPECT_EQ (index.suggest (*open_payment (index, order ("000-0000003-0000003"), 0))->account, m_pets);
+
+    std::vector<gnc::categorize::Rule> rules {{"Food", "food", "Pets"}, {"Dog Food", "dogfood", "Household"}};
+    EXPECT_EQ (item_rule (rules, "Example Dog Food, 5 kg")->account, "Household");
+    EXPECT_FALSE (item_rule (rules, "Dogfoodbowl"));
+    EXPECT_EQ (item_names (order ("000-0000001-0000001")), (std::vector<std::string> {"Dog Food", "Squeaky Toy"}));
+}
+
+TEST_F (OrderLinks, importing_and_linking_say_they_are_still_going)
+{
+    int ticks = 0;
+    auto tick = [&ticks] { ++ticks; };
+    import_orders (m_book, read_order_text (ORDERS), m_usd, tick);
+    EXPECT_EQ (ticks, static_cast<int> (read_order_text (ORDERS).orders.size ()));
+    charge ("AMZN Mktp US", 5120, day (2), m_pets);
+    ticks = 0;
+    EXPECT_EQ (link_existing (m_book, "Amazon", AMAZON, {}, tick), 1);
+    EXPECT_GT (ticks, 0);
+}
+
 TEST_F (OrderLinks, an_item_learns_from_amazons_category_and_its_parents)
 {
     auto set_category = [](GncOrder* order, const char* category) {

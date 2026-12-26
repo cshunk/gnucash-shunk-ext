@@ -12,6 +12,9 @@
  * Modified 2026-12-25: new transactions matched to imported orders *
  * together, before categories are suggested; searching the web for *
  * the selected rows' payees.                                       *
+ * Modified 2026-12-26: View Order for a row matched to an order;   *
+ * the Additional Comments column sorts by how sure the suggested   *
+ * category is; rules on words in an order item's name.             *
  *                                                                  *
  * This program is free software; you can redistribute it and/or    *
  * modify it under the terms of the GNU General Public License as   *
@@ -1366,6 +1369,17 @@ struct RuleDialog
     GNCImportMainMatcher *info;
     GtkWidget *words;
     GtkWidget *applies;
+    /* For rows matched to orders: the choice of words in an order item's name, its intro and the
+     * list of items. Null otherwise. */
+    GtkWidget *for_items = nullptr;
+    GtkWidget *intro = nullptr;
+    GtkWidget *items = nullptr;
+    std::string bank_words;
+
+    bool items_chosen () const
+    {
+        return for_items && gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (for_items));
+    }
 };
 
 /* Every top-level row of the matcher, with its transaction. */
@@ -1387,11 +1401,13 @@ static void
 make_rule_words_changed_cb (GtkEditable *editable, RuleDialog *dialog)
 {
     std::string words {gtk_entry_get_text (GTK_ENTRY (dialog->words))};
+    auto for_items = dialog->items_chosen ();
     int rows = 0, applies = 0;
     for_each_row (dialog->info, [&](GtkTreeModel*, GtkTreeIter*, GNCImportTransInfo *trans_info)
     {
         ++rows;
-        if (ImportCategorizer::rule_applies (words, trans_info))
+        if (for_items ? dialog->info->categorizer->item_rule_applies (words, trans_info)
+                      : ImportCategorizer::rule_applies (words, trans_info))
             ++applies;
     });
     auto text = g_strdup_printf (ngettext ("It applies to %d of the %d transaction in this window.",
@@ -1399,6 +1415,39 @@ make_rule_words_changed_cb (GtkEditable *editable, RuleDialog *dialog)
                                  applies, rows);
     gtk_label_set_text (GTK_LABEL (dialog->applies), text);
     g_free (text);
+}
+
+static const char *bank_intro = N_("Imported transactions whose text contains these words, as whole words, "
+                                   "will be put in this account. Shorten the words to the part that names "
+                                   "the business.");
+static const char *item_intro = N_("Imported transactions matched to an order with an item whose name contains "
+                                   "these words, as whole words, will be put in this account. Shorten the "
+                                   "words to the part that says what the item is.");
+
+/* The chosen item's name, offered as the words of an order item rule. */
+static void
+make_rule_item_changed_cb (GtkComboBox *combo, RuleDialog *dialog)
+{
+    if (!dialog->items_chosen ())
+        return;
+    auto name = gtk_combo_box_text_get_active_text (GTK_COMBO_BOX_TEXT (combo));
+    if (name)
+        gtk_entry_set_text (GTK_ENTRY (dialog->words), name);
+    g_free (name);
+}
+
+/* The choice between words in the bank's text and words in an order item's name. */
+static void
+make_rule_kind_changed_cb (GtkToggleButton *button, RuleDialog *dialog)
+{
+    auto for_items = dialog->items_chosen ();
+    gtk_widget_set_sensitive (dialog->items, for_items);
+    gtk_label_set_text (GTK_LABEL (dialog->intro), _(for_items ? item_intro : bank_intro));
+    if (for_items)
+        make_rule_item_changed_cb (GTK_COMBO_BOX (dialog->items), dialog);
+    else
+        gtk_entry_set_text (GTK_ENTRY (dialog->words), dialog->bank_words.c_str ());
+    make_rule_words_changed_cb (GTK_EDITABLE (dialog->words), dialog);
 }
 
 /* Opens the Categorizer Rules window. The rules saved there are used for suggestions from then on;
@@ -1447,9 +1496,43 @@ gnc_gen_trans_search_web_cb (GtkMenuItem *menuitem, GNCImportMainMatcher *info)
     }
 }
 
+/* The order the first selected row was matched to in this import, or null. */
+static GncOrder*
+selected_order (GNCImportMainMatcher *info)
+{
+    if (!info->categorizer)
+        return nullptr;
+    auto treeview = GTK_TREE_VIEW (info->view);
+    auto model = gtk_tree_view_get_model (treeview);
+    for (const auto& ref : get_treeview_selection_refs (treeview, model))
+    {
+        auto path = gtk_tree_row_reference_get_path (ref.get ());
+        GtkTreeIter iter;
+        bool top = gtk_tree_path_get_depth (path) == 1 && gtk_tree_model_get_iter (model, &iter, path);
+        gtk_tree_path_free (path);
+        if (!top)
+            continue;
+        GNCImportTransInfo *trans_info;
+        gtk_tree_model_get (model, &iter, DOWNLOADED_COL_DATA, &trans_info, -1);
+        return info->categorizer->matched_order (trans_info);
+    }
+    return nullptr;
+}
+
+/* Shows the order the selected row was matched to, with all its items, in the Imported Orders
+ * window. */
+static void
+gnc_gen_trans_view_order_cb (GtkMenuItem *menuitem, GNCImportMainMatcher *info)
+{
+    auto viewer = import_order_viewer ();
+    if (auto order = selected_order (info); order && viewer)
+        viewer (GTK_WINDOW (info->main_widget), order);
+}
+
 /* Makes a business-name rule for the local categorizer from the selected rows: the words they share
- * and their account, both of which the user can change. The rule goes into the settings, and every
- * row it applies to gets its account at once. */
+ * and their account, both of which the user can change. For rows matched to orders, the rule can be
+ * on words in an order item's name instead. The rule goes into the settings, and every row it
+ * applies to gets its account at once. */
 static void
 gnc_gen_trans_make_rule_cb (GtkMenuItem *menuitem, GNCImportMainMatcher *info)
 {
@@ -1459,6 +1542,9 @@ gnc_gen_trans_make_rule_cb (GtkMenuItem *menuitem, GNCImportMainMatcher *info)
     auto model = gtk_tree_view_get_model (treeview);
     std::vector<GNCImportTransInfo*> selected;
     std::vector<std::string> descriptions;
+    // The items of the orders the selected rows were matched to, each name once.
+    std::vector<std::string> item_names;
+    bool all_matched = true;
     Account *common = nullptr;
     bool same_account = true;
     for (const auto& ref : get_treeview_selection_refs (treeview, model))
@@ -1481,6 +1567,12 @@ gnc_gen_trans_make_rule_cb (GtkMenuItem *menuitem, GNCImportMainMatcher *info)
         else if (dest != common)
             same_account = false;
         selected.push_back (trans_info);
+        auto names = info->categorizer->order_item_names (trans_info);
+        if (names.empty ())
+            all_matched = false;
+        for (auto& name : names)
+            if (std::find (item_names.begin (), item_names.end (), name) == item_names.end ())
+                item_names.push_back (name);
     }
     if (selected.empty ())
         return;
@@ -1496,48 +1588,91 @@ gnc_gen_trans_make_rule_cb (GtkMenuItem *menuitem, GNCImportMainMatcher *info)
     gtk_container_set_border_width (GTK_CONTAINER (grid), 12);
     gtk_box_pack_start (GTK_BOX (gtk_dialog_get_content_area (GTK_DIALOG (dialog))), grid, true, true, 0);
 
-    auto intro = gtk_label_new (_("Imported transactions whose text contains these words, as whole words, "
-                                  "will be put in this account. Shorten the words to the part that names "
-                                  "the business."));
-    gtk_label_set_line_wrap (GTK_LABEL (intro), true);
-    gtk_label_set_max_width_chars (GTK_LABEL (intro), 60);
-    gtk_label_set_xalign (GTK_LABEL (intro), 0);
-    gtk_grid_attach (GTK_GRID (grid), intro, 0, 0, 2, 1);
+    RuleDialog state {info, nullptr, nullptr};
+    state.bank_words = cat::rule_text_for (descriptions);
+    int row = 0;
+
+    // For rows matched to orders, the words may be in the bank's text or in an item's name. Items
+    // are offered first when every selected row was matched, since the bank's text of such a charge
+    // seldom says what was bought.
+    GtkWidget *for_bank = nullptr;
+    if (!item_names.empty ())
+    {
+        for_bank = gtk_radio_button_new_with_mnemonic (nullptr, _("Words in the bank's _text"));
+        state.for_items = gtk_radio_button_new_with_mnemonic_from_widget (GTK_RADIO_BUTTON (for_bank),
+                                                                          _("Words in an order _item's name"));
+        gtk_grid_attach (GTK_GRID (grid), for_bank, 0, row++, 2, 1);
+        gtk_grid_attach (GTK_GRID (grid), state.for_items, 0, row++, 2, 1);
+        auto items_label = gtk_label_new_with_mnemonic (_("It_em"));
+        gtk_label_set_xalign (GTK_LABEL (items_label), 0);
+        state.items = gtk_combo_box_text_new ();
+        for (auto& name : item_names)
+            gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (state.items), name.c_str ());
+        gtk_combo_box_set_active (GTK_COMBO_BOX (state.items), 0);
+        // Long item names mustn't make the dialog as wide as they are.
+        gtk_widget_set_size_request (state.items, 420, -1);
+        if (auto cell = gtk_cell_layout_get_cells (GTK_CELL_LAYOUT (state.items)))
+        {
+            g_object_set (cell->data, "ellipsize", PANGO_ELLIPSIZE_END, nullptr);
+            g_list_free (cell);
+        }
+        gtk_label_set_mnemonic_widget (GTK_LABEL (items_label), state.items);
+        gtk_grid_attach (GTK_GRID (grid), items_label, 0, row, 1, 1);
+        gtk_grid_attach (GTK_GRID (grid), state.items, 1, row++, 1, 1);
+    }
+
+    state.intro = gtk_label_new (_(bank_intro));
+    gtk_label_set_line_wrap (GTK_LABEL (state.intro), true);
+    gtk_label_set_max_width_chars (GTK_LABEL (state.intro), 60);
+    gtk_label_set_xalign (GTK_LABEL (state.intro), 0);
+    gtk_grid_attach (GTK_GRID (grid), state.intro, 0, row++, 2, 1);
 
     auto words_label = gtk_label_new_with_mnemonic (_("_Words"));
     gtk_label_set_xalign (GTK_LABEL (words_label), 0);
     auto words = gtk_entry_new ();
-    gtk_entry_set_text (GTK_ENTRY (words), cat::rule_text_for (descriptions).c_str ());
+    state.words = words;
+    gtk_entry_set_text (GTK_ENTRY (words), state.bank_words.c_str ());
     gtk_entry_set_activates_default (GTK_ENTRY (words), true);
     gtk_widget_set_hexpand (words, true);
     gtk_label_set_mnemonic_widget (GTK_LABEL (words_label), words);
-    gtk_grid_attach (GTK_GRID (grid), words_label, 0, 1, 1, 1);
-    gtk_grid_attach (GTK_GRID (grid), words, 1, 1, 1, 1);
+    gtk_grid_attach (GTK_GRID (grid), words_label, 0, row, 1, 1);
+    gtk_grid_attach (GTK_GRID (grid), words, 1, row++, 1, 1);
 
     auto account_label = gtk_label_new_with_mnemonic (_("_Account"));
     gtk_label_set_xalign (GTK_LABEL (account_label), 0);
     auto account_sel = gnc_account_sel_new ();
     gnc_account_sel_set_account (GNC_ACCOUNT_SEL (account_sel), same_account ? common : nullptr, false);
     gtk_label_set_mnemonic_widget (GTK_LABEL (account_label), account_sel);
-    gtk_grid_attach (GTK_GRID (grid), account_label, 0, 2, 1, 1);
-    gtk_grid_attach (GTK_GRID (grid), account_sel, 1, 2, 1, 1);
+    gtk_grid_attach (GTK_GRID (grid), account_label, 0, row, 1, 1);
+    gtk_grid_attach (GTK_GRID (grid), account_sel, 1, row++, 1, 1);
 
     auto applies = gtk_label_new ("");
+    state.applies = applies;
     gtk_label_set_xalign (GTK_LABEL (applies), 0);
-    gtk_grid_attach (GTK_GRID (grid), applies, 0, 3, 2, 1);
+    gtk_grid_attach (GTK_GRID (grid), applies, 0, row++, 2, 1);
 
-    RuleDialog state {info, words, applies};
     g_signal_connect (words, "changed", G_CALLBACK (make_rule_words_changed_cb), &state);
-    make_rule_words_changed_cb (GTK_EDITABLE (words), &state);
+    if (state.for_items)
+    {
+        g_signal_connect (state.for_items, "toggled", G_CALLBACK (make_rule_kind_changed_cb), &state);
+        g_signal_connect (state.items, "changed", G_CALLBACK (make_rule_item_changed_cb), &state);
+        gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (all_matched ? state.for_items : for_bank), true);
+        make_rule_kind_changed_cb (GTK_TOGGLE_BUTTON (state.for_items), &state);
+    }
+    else
+        make_rule_words_changed_cb (GTK_EDITABLE (words), &state);
     gtk_widget_show_all (dialog);
 
     while (gtk_dialog_run (GTK_DIALOG (dialog)) == GTK_RESPONSE_OK)
     {
         std::string name {gtk_entry_get_text (GTK_ENTRY (words))};
         auto account = gnc_account_sel_get_account (GNC_ACCOUNT_SEL (account_sel));
+        auto for_items = state.items_chosen ();
         if (cat::joined (name).empty ())
         {
-            gnc_error_dialog (GTK_WINDOW (dialog), "%s", _("Enter the words that name the business."));
+            gnc_error_dialog (GTK_WINDOW (dialog), "%s",
+                              for_items ? _("Enter the words that say what the item is.")
+                                        : _("Enter the words that name the business."));
             continue;
         }
         if (!account)
@@ -1545,7 +1680,7 @@ gnc_gen_trans_make_rule_cb (GtkMenuItem *menuitem, GNCImportMainMatcher *info)
             gnc_error_dialog (GTK_WINDOW (dialog), "%s", _("Choose the account for the rule."));
             continue;
         }
-        auto result = info->categorizer->add_rule (name, account);
+        auto result = info->categorizer->add_rule (name, account, for_items);
         if (result.failed)
         {
             gnc_error_dialog (GTK_WINDOW (dialog), "%s", result.message.c_str ());
@@ -1556,18 +1691,23 @@ gnc_gen_trans_make_rule_cb (GtkMenuItem *menuitem, GNCImportMainMatcher *info)
         {
             if (gnc_import_TransInfo_get_action (trans_info) != GNCImport_ADD ||
                 gnc_import_TransInfo_is_balanced (trans_info) ||
-                !ImportCategorizer::rule_applies (name, trans_info))
+                !(for_items ? info->categorizer->item_rule_applies (name, trans_info)
+                            : ImportCategorizer::rule_applies (name, trans_info)))
                 return;
             auto split = gnc_import_TransInfo_get_fsplit (trans_info);
             if (xaccSplitGetAccount (split) == account)
                 return;
             if (std::find (selected.begin (), selected.end (), trans_info) != selected.end ())
                 gnc_import_TransInfo_set_destacc (trans_info, account, true);
-            else if (!gnc_import_TransInfo_get_destacc_selected_manually (trans_info))
-                gnc_import_TransInfo_set_suggested_destacc (trans_info, account, 1.0, reason);
-            else
+            else if (gnc_import_TransInfo_get_destacc_selected_manually (trans_info))
                 return;
-            defer_bal_computation (info, account);
+            else if (for_items)
+                // The order's suggestion, with the new rule; its other items may go elsewhere.
+                info->categorizer->suggest (trans_info);
+            else
+                gnc_import_TransInfo_set_suggested_destacc (trans_info, account, 1.0, reason);
+            if (auto dest = gnc_import_TransInfo_get_destacc (trans_info))
+                defer_bal_computation (info, dest);
             refresh_model_row (info, model, iter, trans_info);
         });
         g_free (reason);
@@ -1698,6 +1838,12 @@ gnc_gen_trans_view_popup_menu (GtkTreeView *treeview,
     add_menu_item (N_("Search the _web for the payee"),
                    selected_rows != nullptr,
                    G_CALLBACK (gnc_gen_trans_search_web_cb));
+
+    /* Translators: Menu entry, no full stop. It shows the order, such as an Amazon order, that the
+     * selected transaction was matched to. */
+    add_menu_item (N_("View _Order"),
+                   import_order_viewer () && selected_order (info),
+                   G_CALLBACK (gnc_gen_trans_view_order_cb));
 
     gtk_menu_attach_to_widget (GTK_MENU (menu), GTK_WIDGET (treeview), NULL);
 
@@ -1836,6 +1982,39 @@ add_toggle_column (GtkTreeView *view, const gchar *title, int col_num,
     return column;
 }
 
+/* How sure the row's category is, for sorting: a suggestion's certainty, 0 with none, and 1 when
+ * there is nothing to choose (the user chose it, or the row isn't added as a new transaction). */
+static double
+row_certainty (GtkTreeModel *model, GtkTreeIter *iter)
+{
+    GNCImportTransInfo *trans_info = nullptr;
+    gtk_tree_model_get (model, iter, DOWNLOADED_COL_DATA, &trans_info, -1);
+    if (!trans_info)
+        return 1;
+    if (gnc_import_TransInfo_get_action (trans_info) != GNCImport_ADD ||
+        gnc_import_TransInfo_is_balanced (trans_info) ||
+        gnc_import_TransInfo_get_destacc_selected_manually (trans_info))
+        return 1;
+    double certainty = 0;
+    if (gnc_import_TransInfo_get_destacc_suggested (trans_info, &certainty, nullptr))
+        return certainty;
+    return 0;
+}
+
+/* The Additional Comments column sorts by how sure each row's category is, so that the rows that
+ * need work come together; rows as sure as each other stay in date order. */
+static gint
+sort_by_certainty (GtkTreeModel *model, GtkTreeIter *a, GtkTreeIter *b, gpointer)
+{
+    auto x = row_certainty (model, a), y = row_certainty (model, b);
+    if (x != y)
+        return x < y ? -1 : 1;
+    gint64 date_a = 0, date_b = 0;
+    gtk_tree_model_get (model, a, DOWNLOADED_COL_DATE_INT64, &date_a, -1);
+    gtk_tree_model_get (model, b, DOWNLOADED_COL_DATE_INT64, &date_b, -1);
+    return date_a < date_b ? -1 : date_a > date_b ? 1 : 0;
+}
+
 static void
 gnc_gen_trans_init_view (GNCImportMainMatcher *info,
                          bool show_account,
@@ -1890,6 +2069,8 @@ gnc_gen_trans_init_view (GNCImportMainMatcher *info,
 
     column = add_text_column (view, _("Additional Comments"), DOWNLOADED_COL_ACTION_INFO, false);
     gtk_tree_view_column_set_sizing (column, GTK_TREE_VIEW_COLUMN_AUTOSIZE);
+    gtk_tree_sortable_set_sort_func (GTK_TREE_SORTABLE (store), DOWNLOADED_COL_ACTION_INFO,
+                                     sort_by_certainty, nullptr, nullptr);
 
     /* default sort order */
     gtk_tree_sortable_set_sort_column_id (GTK_TREE_SORTABLE(store),
